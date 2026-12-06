@@ -26,7 +26,7 @@ Sunumdaki "neden LQR?" sorusuna sayısal cevap. **Yalnız simülasyon**; paramet
 2. Dış (konum) döngü: yavaş çift ζ = 0.7, ω_dış = ω_iç / ayrım. Ayrım büyütülerek ayrık modelde kararlı ve faz payı ≥ 30° olan ilk (en hızlı dış döngülü) değer seçildi. Tüm adaylar (faz / gecikme payı): 5× → kararsız, 8× → PM 5° / 6 ms, 10× → PM 14° / 16 ms, 15× → PM 26° / 30 ms, 20× → PM 32° / 36 ms, 30× → PM 38° / 42 ms, 50× → PM 43° / 48 ms. Seçilen: 20×, ω_dış = 0.67 rad/s. **PID'nin faz payı bu kuralın sonucudur**: daha yavaş dış döngü payı büyütür, konum dönüşünü yavaşlatır.
 3. Kazançlar: Kpθ = 119.5 V/rad, Kdθ = 3.49 V·s/rad, Kiθ = 814 V/(rad·s), Kpx = 0.0328 rad/m, Kdx = 0.0692 rad·s/m.
 
-Not: Kiθ = 0 iken kaskad PD-PD, K = [−Kpθ·Kpx, −Kpθ·Kdx, Kpθ, Kdθ] statik geri beslemesine eşittir; LQR'nin K'sı da (K[0], K[1] < 0; K[2], K[3] > 0) böyle yazılabilir (Kpθ = 101.5, Kdθ = 14.4, Kpx = 0.097, Kdx = 0.460). Yani **fark yapıda değil, ayar yönteminde**: LQR dört kazancı tek bir maliyetle birlikte seçer; klasik ardışık ayar döngüleri tek tek ve bant ayrımı varsayımıyla seçer. Ancak buradaki PID'de LQR ve PP'de olmayan bir **integral** var (5. mertebe): sürtünmeye karşı üstünlüğü yöntemden değil bu integralden gelir; LQR'nin integralli karşılığı LQI'dir (ayrı çalışma).
+Not: Kiθ = 0 iken kaskad PD-PD, K = [−Kpθ·Kpx, −Kpθ·Kdx, Kpθ, Kdθ] statik geri beslemesine eşittir; LQR'nin K'sı da (K[0], K[1] < 0; K[2], K[3] > 0) böyle yazılabilir (Kpθ = 101.5, Kdθ = 14.4, Kpx = 0.097, Kdx = 0.460). Yani **fark yapıda değil, ayar yönteminde**: LQR dört kazancı tek bir maliyetle birlikte seçer; klasik ardışık ayar döngüleri tek tek ve bant ayrımı varsayımıyla seçer. Ancak buradaki PID'de LQR ve PP'de olmayan bir **integral** var (5. mertebe): sürtünmeye karşı üstünlüğü (konum kazancı LQR'ninkinden küçükken) yöntemden değil bu integralden gelir; LQR'nin integralli karşılığı LQI'dir (ayrı çalışma).
 
 ## Kararlılık payları (doğrusal, ayrık, girişten kırılmış döngü, ideal durum ölçümü)
 
@@ -109,6 +109,7 @@ Monte Carlo: 40 örnek, m, l, b, c, motor.T_f birlikte bağımsız tekdüze ±%2
 |---|---|---|---|---|
 | Oturma (✓) oranı | 100 % | 100 % | 52 % | 100 % |
 | Ayakta kalma (✓ veya ~) oranı | 100 % | 100 % | 52 % | 100 % |
+| Ort. J (yalnız oturan koşular) | 8.15 | 15.37 | 14.85 | 6.79 |
 | Ort. θ toparlanma (başarılılar) [s] | 0.00 | 3.93 | 0.65 | 0.02 |
 | En kötü max abs(x) [cm] | 16.9 | 17.9 | 33.0 | 17.4 |
 | Ort. RMS u [V] | 2.67 | 3.70 | 3.65 | 2.45 |
@@ -143,12 +144,12 @@ Hücre: oturma oranı / ayakta kalma oranı / RMS u [V] / son 3 s ort. max abs(�
 
 Sayılar yukarıdaki tablolardan (aynı JSON); tasarım parametreleriyle, ölçülmemiş T_f ile.
 
-**Kısa cevap ("neden LQR?").** LQR, en büyük kararlılık paylarını tek bir Q/R ayarıyla ve tasarımcı kutup seçmeden veriyor: faz payı 68° (PP-ζ 43°, PID 32°, ITAE 26°), gecikme payı 84 ms (PP-ζ 78, PID 36, ITAE 22). Düşmeden karşılanan sarkaç darbesinde de önde (0.75 N; PP-ζ 0.70, PID 0.62, ITAE 0.30 N × 50 ms). Bu fark iyi ayarlanmış kutup yerleştirmeye (PP-ζ) göre **küçük**, ITAE desenine ve klasik ayarlı PID'ye göre büyüktür. Kazanç aralığında LQR en iyi değil (0.48–59; PP-ζ 0.69–296, PID 0.30–148): üst sınırı en düşük olan LQR'dir, ama 59 kat yine de çok geniştir. LQR'nin asıl artısı yöntemdir: kutupları elle aramadan, iyi payları sistematik olarak veriyor. Elle seçimin riski de görülüyor: aynı hız kuralıyla seçilen ITAE gürültüde ve parametre hatasında düşüyor (MC %52, 0.1° gürültüde %40).
+**Kısa cevap ("neden LQR?").** LQR, en büyük kararlılık paylarını tek bir Q/R ayarıyla ve tasarımcı kutup seçmeden veriyor: faz payı 68° (PP-ζ 42°, PID 32°, ITAE 26°), gecikme payı 84 ms (PP-ζ 78, PID 36, ITAE 22). Düşmeden karşılanan sarkaç darbesinde de önde (0.75 N; PP-ζ 0.70, PID 0.62, ITAE 0.30 N × 50 ms). Bu fark iyi ayarlanmış kutup yerleştirmeye (PP-ζ) göre **küçük**, ITAE desenine ve klasik ayarlı PID'ye göre büyüktür. Kazanç aralığında LQR en iyi değil (0.48–59; PP-ζ 0.69–296, PID 0.30–148): üst sınırı en düşük olan LQR'dir, ama 59 kat yine de çok geniştir. LQR'nin asıl artısı yöntemdir: kutupları elle aramadan, iyi payları sistematik olarak veriyor. Elle seçimin riski de görülüyor: aynı hız kuralıyla seçilen ITAE gürültüde ve parametre hatasında düşüyor (MC %52, 0.1° gürültüde %40).
 
 **LQR'nin zayıf kaldığı yerler.**
-- *Coulomb sürtünmesi → arabada limit çevrim.* İntegral etkisi olmayan LQR ve PP-ζ arabayı ~±13–15 cm salındırıyor; x ±2 cm'ye hiç oturmuyor. PP-ζ'de bu salınım θ'yı da ±2.1°'ye taşıyor ("~"). İntegralli PID ve ITAE x'i ~0.4–1.5 cm'de tutuyor. Sürtünmesiz tesiste fark kayboluyor: hepsi oturuyor, LQR x'i 2.7 s'de oturtuyor. Bu üstünlük PID yönteminden değil, **integralden** geliyor. Çözüm: LQI (ayrı çalışma) ya da ölçülmüş sürtünme telafisi.
+- *Coulomb sürtünmesi → arabada limit çevrim.* İntegral etkisi olmayan LQR ve PP-ζ arabayı ~±13–15 cm salındırıyor; x ±2 cm'ye hiç oturmuyor. PP-ζ'de bu salınım θ'yı da ±2.1°'ye taşıyor ("~"). PID x'i ~1.5 cm'de, ITAE ~0.4 cm'de tutuyor, ama farklı yollarla. PID'nin konum kazancı LQR'ninkinden küçük (3.9 / 9.8); sürtünmeyi açı **integrali** bastırıyor. İntegralsiz ITAE ise çok büyük konum kazancıyla bastırıyor (K[0] = −812). Bu sertliğin bedeli kırılganlık: 10°'de düşüyor, MC'de %52, 0.1° gürültüde %40. Sürtünmesiz tesiste fark kayboluyor: hepsi oturuyor, LQR x'i 2.7 s'de oturtuyor. Çözüm: LQI (ayrı çalışma) ya da ölçülmüş sürtünme telafisi.
 - *Ölçüm gürültüsü.* LQR'nin gerilimi gürültüyle hızla büyüyor: 1°/2 mm'de RMS u 8.9 V, ±2° oturma %70 (hiç düşmedi). PID aynı gürültüde 4.2 V ile %100 oturuyor. LQR'nin hız kazançları PID'ninkinden çok büyük (ẋ: 46.6 / 8.3, θ̇: 14.4 / 3.5). Hangisinin baskın olduğu ayrıca ölçülmedi. Q/R'de hız ağırlıklarını düşürmek ya da hız kestirimini iyileştirmek bunu değiştirir.
-- *J.* LQR kendi maliyetinde (5°, sürtünmeli) PID'nin gerisinde (6.8 / 4.1). Sürtünmesizde de PP-ζ'nin (0.75 / 0.84) gerisinde. J sürtünme, kestirim ve kuantalama içerdiğinden LQR'nin doğrusal optimumu burada geçerli değil.
+- *J*. LQR kendi maliyetinde (5°, sürtünmeli) PID'nin gerisinde (6.8 / 4.1). Sürtünmesizde de PP-ζ'nin (0.75 / 0.84) gerisinde. J sürtünme, kestirim ve kuantalama içerdiğinden LQR'nin doğrusal optimumu burada geçerli değil.
 
 **Sonuç.** "LQR her ölçütte en iyi" demek yanlış olur. Doğru cümle: LQR, en büyük faz/gecikme payını tek düğmeyle ve sistematik olarak veriyor. Kaybı ise integral etkisinin olmaması ve gürültüye duyarlılığı. Sunum için öneri: LQR + integral (LQI) ya da sürtünme telafisi. Sürtünme ölçülünce kıyas yeniden koşulmalı.
 
@@ -158,5 +159,5 @@ Sayılar yukarıdaki tablolardan (aynı JSON); tasarım parametreleriyle, ölç�
 - Kararlılık payları ideal durum ölçümlü doğrusal modelden; Kalman, kuantalama ve doyum dahil değil (onları simülasyon senaryoları kapsar).
 - PID tek bir klasik ayar yöntemiyle ayarlandı; başka bir PID ayarı (ör. sayısal optimizasyon) LQR'ye yaklaşabilir — PD-PD yapısı LQR'nin K'sını zaten içerir. Kutup yerleştirmede de LQR'ye yakın kutup seçen biri LQR'ye yakın sonuç alır; LQR'nin farkı bu seçimi sistematik ve tek ayar düğmesiyle (Q, R) yapmasıdır.
 - ✓/~ ayrımı ±2° eşiğine duyarlıdır (limit çevrim genliği eşiğe yakınsa sınıf değişir); bu yüzden son 3 s θ ve x genlikleri sayısal olarak da verildi. Oturma yalnız θ'ya bakar; x ayrı satırdadır.
-- Faz payı 4000 noktalı frekans ızgarasında interpolasyonsuz bulunur (≈ ±1°).
+- Faz payı 4000 noktalı logaritmik frekans ızgarasında interpolasyonsuz bulunur (ızgara hatası doğrulanmadı; birkaç derece içinde olması beklenir).
 - m veya l değişince I sabit tutuldu (tek parametre sapması, hassasiyet aracıyla aynı yaklaşım).

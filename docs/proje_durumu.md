@@ -108,6 +108,7 @@ Toplantı notları ve tahtadaki plana göre:
 | Tur | Bulgu | Düzeltme |
 |---|---|---|
 | 1 | 12 bulgu, kod hatası yok: ITAE ω0 PID'den farklı kuralla seçilmiş (karikatür); değerlendirme metni JSON ile kısmen çelişkili ve abartılı; PID faz payı seçim kuralının sonucu olduğu yazılmamış; ±2° sınıfı eşik duyarlı; integral farkı "yöntem" diye sunulmuş; α=1 kararsızken paylar anlamsız; testler öz-referanslı | ITAE ω0 = 2·p_açık; tüm PID adaylarının payları raporda; son 3 s θ/x genlikleri eklendi; metin sayılara göre yeniden yazıldı; α=1 denetimi; gecikme payı–simülasyon, `_last_exit`, `_aggregate` testleri |
+| 2 | Tur 1 düzeltmeleri çoğunlukla yeterli; yeni: "sürtünme üstünlüğü integralden" iddiası integralsiz ITAE ile çelişiyor (ITAE x'i K[0] = −812 ile bastırıyor), PP-ζ PM yuvarlaması (42°), J'nin yalnız oturan koşulardan ortalandığı yazılmamış | Atıf düzeltildi (PID: integral; ITAE: yüksek konum kazancı + kırılganlık), 42°, MC J satırı etiketli |
 
 ## 4. Bağımsız kod incelemesi
 
