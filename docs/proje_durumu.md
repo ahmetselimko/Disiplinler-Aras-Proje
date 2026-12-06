@@ -392,3 +392,4 @@ q_i büyüdükçe genlik azalır ama aşma artar; q_i = 500 → ±0.024 m; çok 
 | 2 | Oynatma: LQI kapatılınca sonraki tasarım anlık görüntüsü eski Ki'yi silmiyordu | Düzeltildi + test |
 | 2 | Firmware–Supervisor metin testi sıfırlama/kıstırma ifadelerini denetlemiyordu | Düzeltildi |
 | 2 | Durum çubuğu satırı bozuk sarılmıştı, Ki gösterilmiyordu; hassasiyet taraması Ki'yi almıyordu | Düzeltildi (`_run_case(Ki=0)`) |
+| 3 | Yeni bulgu yok (tur 2 düzeltmeleri varsayılan-kapalı davranışı bozmuyor) | Tamam |
