@@ -68,7 +68,7 @@ python tools/sistem_tanilama.py --basamak kayitlar/basamak.csv --M 1.28 --m 0.10
 * l yerine iki kayıt: `--salinim s1.csv --ikinci s2.csv --dm 0.030 --L 0.05`.
 * Birden çok basamak kaydı: `--basamak a.csv b.csv`.
 * Araç bir tablo (eski → yeni, % fark), uyarılar ve iki grafik (`tanilama_araba.png`, `tanilama_sarkac.png`, ilk kaydın klasörüne ya da `--grafik`) üretir.
-* `--yaz` ayrı bir dosyaya yazar; var olan dosyanın üzerine yalnız `--uzerine-yaz` ile yazar. `placeholder` yalnız her şey gerçekten ölçüldüyse `false` olur: basamak testi + `--M` + `--R` ve salınım + (`--l` ya da `--ikinci`). Biri eksikse dosyadaki değer kalır (arayüz yer tutucu parametrelerle K'yı gerçek karta onaysız göndermez).
+* `--yaz` ayrı bir dosyaya yazar; var olan dosyanın üzerine yalnız `--uzerine-yaz` ile yazar. `placeholder` yalnız her şey gerçekten ölçüldüyse `false` olur: basamak testi + `--M` + `--R` ve salınım + `--m` + (`--l` ya da `--ikinci`). Biri eksikse dosyadaki değer kalır (arayüz yer tutucu parametrelerle K'yı gerçek karta onaysız göndermez).
 * Telemetri 500 Hz satır/s ister: 921600 baud gerekir (115200/230400 baud'da sığmaz, kayıt satır kaybeder).
 
 ## Sonuçları kontrol ve kullanma

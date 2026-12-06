@@ -209,6 +209,7 @@ class LiveTab(QtWidgets.QWidget):
 
         self._stopped = False      # son mod komutu DURDUR muydu (IDLE "Durduruldu" gösterilir)
         self._step_fast = False    # basamak testi için telemetri 500 Hz'e alındı mı
+        self._step_rate_dirty = False   # test sırasında bağlantı koptu: yeniden bağlanınca 200 Hz gönderilir
         self.b_home.clicked.connect(lambda: self.send_mode_cmd("home"))
         self.b_gyro_mix.clicked.connect(self._send_gyro_mix)
         self.b_calib.clicked.connect(lambda: state.send("calib"))
@@ -262,6 +263,9 @@ class LiveTab(QtWidgets.QWidget):
     def step_test(self):
         """Açık çevrim gerilim basamağı (sistem tanılama). Sonuç kayıttan çözümlenir; kayıt yoksa uyarılır."""
         V, dur = self.step_V.value(), self.step_dur.value() / 1000
+        if self._step_fast:                     # test sürüyor: ikinci basış reddedilir, ret 200 Hz'e döndürmesin
+            self.append_log("Basamak testi zaten sürüyor.")
+            return
         if self.state.recorder is None:
             ans = QtWidgets.QMessageBox.question(
                 self, "Basamak testi", "Kayıt açık değil: testin verisi tanılama için saklanmayacak.\n\n"
@@ -488,7 +492,12 @@ class LiveTab(QtWidgets.QWidget):
         for w in (self.b_kick, self.kick_F, self.kick_dur, self.kick_at, self.b_pause, self.b_reset, self.th0):
             w.setEnabled(sim)
         self._stopped = False
-        self._step_fast = False                  # yeni bağlantı: cihaz kendi telemetri hızında
+        if not connected and self._step_fast:
+            self._step_rate_dirty = True         # test sırasında koptu: cihaz resetlenmezse 500 Hz'de kalır
+        self._step_fast = False
+        if connected and self._step_rate_dirty:
+            self._step_rate_dirty = False
+            self.state.send("set_param", telemetry_hz=DEFAULT_TELEMETRY_HZ)
         self._set_paused(False)                  # yeni bağlantıda sanal cihaz duraklatılmamış başlar
         if not connected:
             if self.b_rec.isChecked():

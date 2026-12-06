@@ -128,7 +128,8 @@ def _run(a) -> int:
         S.plot_swing_fit(fits, out, labels)
         print(f"  grafik: {out}")
 
-    d, rows = S.propose_params(base, cart, motor, pend, M=a.M if a.basamak else None, source=", ".join(sources))
+    d, rows = S.propose_params(base, cart, motor, pend, M=a.M if a.basamak else None, source=", ".join(sources),
+                               m_measured=a.m is not None)
     print("\nÖnerilen değişiklikler:")
     print(f"  {'alan':12} {'eski':>12} {'yeni':>12} {'fark':>8}")
     for name, old, new in rows:

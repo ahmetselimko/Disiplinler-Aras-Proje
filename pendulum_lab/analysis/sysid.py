@@ -426,10 +426,10 @@ def pendulum_from_two_swings(fit1: SwingFit, fit2: SwingFit, m: float, dm: float
 # ============================================================ params.json önerisi
 def propose_params(base: PendulumParams, cart: CartFit | None = None, motor: MotorSplit | None = None,
                    pend: PendulumEstimate | None = None, M: float | None = None,
-                   source: str = "") -> tuple[dict, list[tuple[str, float, float]]]:
+                   source: str = "", m_measured: bool = False) -> tuple[dict, list[tuple[str, float, float]]]:
     """Ölçülenleri base'e uygulayıp params.json biçiminde sözlük ve (ad, eski, yeni) satırları döndürür.
     `placeholder` yalnız her şey gerçekten ölçüldüyse False olur: araba/motor (M tartılmış, R ölçülmüş) ve sarkaç
-    (l ölçülmüş ya da iki kayıt yöntemi; I'dan çözülen kaba l sayılmaz)."""
+    (m tartılmış: m_measured; l ölçülmüş ya da iki kayıt yöntemi; I'dan çözülen kaba l sayılmaz)."""
     d = base.to_dict()
     rows: list[tuple[str, float, float]] = []
 
@@ -460,7 +460,7 @@ def propose_params(base: PendulumParams, cart: CartFit | None = None, motor: Mot
     if pend is not None:
         measured.append(f"sarkaç serbest salınım ({pend.method})")
     complete = (cart is not None and motor is not None and motor.R_measured and M is not None
-                and pend is not None and pend.method != METHOD_I)
+                and pend is not None and pend.method != METHOD_I and m_measured)
     d["placeholder"] = False if complete else bool(base.placeholder)
     note = "Sistem tanılama ile ölçüldü: " + "; ".join(measured) + (f". Kaynak: {source}" if source else "")
     d["_aciklama"] = note + ". Ölçülmeyen alanlar önceki dosyadan: " + (base.note or "")

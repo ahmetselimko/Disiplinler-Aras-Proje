@@ -265,13 +265,15 @@ def test_propose_params_is_valid_and_clears_placeholder_only_when_complete(truth
     pend = S.pendulum_from_swing(swing, truth.m, l=truth.l)
     d, rows = S.propose_params(base, fit, sp, None, M=truth.M)
     assert d["placeholder"] is True and {r[0] for r in rows} >= {"M", "motor.Kt", "motor.T_f", "b"}
-    d, rows = S.propose_params(base, fit, sp, pend, M=truth.M, source="x.csv")
+    d, rows = S.propose_params(base, fit, sp, pend, M=truth.M, source="x.csv", m_measured=True)
     assert d["placeholder"] is False and "x.csv" in d["_aciklama"]
-    # inceleme tur 1 (B3): ölçülmemiş girdiyle placeholder kalkmaz
-    assert S.propose_params(base, fit, sp, pend, M=None)[0]["placeholder"] is True            # M tartılmadı
-    assert S.propose_params(base, fit, S.split_motor(fit, base), pend, M=truth.M)[0]["placeholder"] is True  # R yok
+    # inceleme tur 1–2: ölçülmemiş girdiyle placeholder kalkmaz
+    kw = {"m_measured": True}
+    assert S.propose_params(base, fit, sp, pend, M=None, **kw)[0]["placeholder"] is True            # M tartılmadı
+    assert S.propose_params(base, fit, S.split_motor(fit, base), pend, M=truth.M, **kw)[0]["placeholder"] is True
     rough = S.pendulum_from_swing(swing, truth.m, I=truth.I, l_hint=truth.l)
-    assert S.propose_params(base, fit, sp, rough, M=truth.M)[0]["placeholder"] is True        # l kaba
+    assert S.propose_params(base, fit, sp, rough, M=truth.M, **kw)[0]["placeholder"] is True        # l kaba
+    assert S.propose_params(base, fit, sp, pend, M=truth.M)[0]["placeholder"] is True              # m tartılmadı
     assert d["motor"]["gear"] == base.motor.gear and d["l"] == truth.l
 
 
@@ -335,4 +337,17 @@ def test_gui_step_button_sends_command(monkeypatch):
     sent.clear()
     tab.handle_message(P.Event("fault", {"reason": "rail"}))            # test yokken hız komutu gitmez
     assert sent == []
+    # tur 2: test sürerken ikinci basış hiçbir şey göndermez (ret 200 Hz'e döndürüp kaydı bozmasın)
+    tab.step_test()
+    sent.clear()
+    tab.step_test()
+    assert sent == []
+    # tur 2: test sırasında bağlantı koptu → yeniden bağlanınca 200 Hz gönderilir (bir kez)
+    tab._on_conn(False)
+    tab._on_conn(True)
+    assert sent == [("set_param", {"telemetry_hz": 200})]
+    tab._on_conn(False)
+    tab._on_conn(True)
+    assert len(sent) == 1 and tab.b_step.isEnabled()
+    tab._on_conn(False)
     assert not tab.b_step.isEnabled() and app is not None             # bağlı değilken kapalı
