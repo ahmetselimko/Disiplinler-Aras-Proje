@@ -252,6 +252,9 @@ def test_firmware_lqi_matches_supervisor():
              "dt * (x - p.x_ref)", "fabsf(u) >= p.u_max && -p.Ki * dz * u > 0", "p.lqi_ulim / fabsf(p.Ki)"]
     idx = [body.index(o) for o in order]
     assert idx == sorted(idx)
+    # sıfırlama ve kıstırma ifadelerinin kendisi (yalnız sıra değil)
+    assert "lqi_z = 0;" in body and "clampf(lqi_z + dz, -zmax, zmax)" in body
+    assert "const float dz = dt * (x - p.x_ref);" in body
     assert re.search(r'\\"theta\\":\\"sol\\",\\"lqi\\":1', FW)          # ping
     assert re.search(r'\\"Ts\\":%\.4f,\\"lqi\\":1\}', FW)                # boot
 
@@ -345,3 +348,15 @@ def test_step_response_with_ki(p, gains):
     np.testing.assert_array_equal(y0, y0b)
     _, y1 = ss.closed_loop_step_discrete(K1, TS, 8.0, 0.1, Ki=Ki)
     assert abs(y1[-1, 0] - 0.1) < 1e-3 and np.all(np.isfinite(y1))
+
+
+def test_replay_snapshot_lqi_off_clears_stale_ki():
+    """Kayıt LQI açıkken başlayıp sonra LQI kapatılırsa oynatma eski Ki'yi kullanmamalı."""
+    from pendulum_lab.recorder import RecordedSession, _settings_at_row
+    sess = types.SimpleNamespace(meta={"Ki": -31.0, "lqi_enabled": True, "lqi_ulim": 3.0},
+                                 events=[{"_row": 5, "kind": "pc_design_snapshot", "settings": {"K": [1, 2, 3, 4]}}])
+    meta, _ = _settings_at_row(sess, 10)
+    assert "Ki" not in meta and _lqi_settings(meta)[0] == 0.0
+    meta, _ = _settings_at_row(sess, 2)           # anlık görüntüden önce: hâlâ LQI
+    assert _lqi_settings(meta)[0] == -31.0
+    assert RecordedSession is not None

@@ -144,9 +144,10 @@ def _sensor_settings(nominal) -> dict:
 
 
 def _run_case(nominal, real, K, sim_time, dt, initial_deg, threshold_deg, hold_s,
-              swingup=None, catch_deg=CATCH_DEG, release_deg=RELEASE_DEG):
+              swingup=None, catch_deg=CATCH_DEG, release_deg=RELEASE_DEG, Ki=0.0):
+    # Ki: LQI ile tasarlanmış K verilirse integral kazancı da verilmeli (varsayılan 0 = LQR, eski davranış)
     sup = Supervisor(copy.deepcopy(nominal), K, swingup=copy.deepcopy(swingup),
-                     catch_deg=catch_deg, release_deg=release_deg)
+                     catch_deg=catch_deg, release_deg=release_deg, Ki=Ki, Ts=dt)
     sup.start()
     try:
         r = simulate_closed_loop(real, sup, [0., 0., math.radians(initial_deg), 0.], sim_time,

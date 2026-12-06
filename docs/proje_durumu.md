@@ -389,3 +389,6 @@ q_i büyüdükçe genlik azalır ama aşma artar; q_i = 500 → ±0.024 m; çok 
 | 1 | Analiz → basamak yanıtı ve "cihazdaki K farklı" uyarısı Ki'yi hesaba katmıyor (yanıltıcı, kararsız değil) | Düzeltildi (tur 1 sonrası: basamak yanıtı Ki'li, durum çubuğu Ki'yi de karşılaştırır) |
 | 1 | Aynı tikte 5→7→5 Ki değişiminde firmware z'yi korur, mock sıfırlar; hata mesajı önceliği farkı; LQI'li gains.h'de açılış Ki'si kayıtta görünmez | Not (pratikte erişilmez / yalnız metin) |
 | 1 | Sıra, doyum koşulu, kıstırma, sıfırlamalar, işaret, varsayılan-kapalı, CI ifadesi, belgeler | Doğru bulundu |
+| 2 | Oynatma: LQI kapatılınca sonraki tasarım anlık görüntüsü eski Ki'yi silmiyordu | Düzeltildi + test |
+| 2 | Firmware–Supervisor metin testi sıfırlama/kıstırma ifadelerini denetlemiyordu | Düzeltildi |
+| 2 | Durum çubuğu satırı bozuk sarılmıştı, Ki gösterilmiyordu; hassasiyet taraması Ki'yi almıyordu | Düzeltildi (`_run_case(Ki=0)`) |

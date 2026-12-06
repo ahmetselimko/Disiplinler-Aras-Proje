@@ -430,6 +430,10 @@ def _settings_at_row(session: RecordedSession, row: int, end_row: int | None = N
         elif kind == "pc_design_snapshot" and before:
             snap = ev.get("settings")
             if isinstance(snap, dict):
+                if not snap.get("lqi_enabled"):
+                    # LQI alanları yalnız açıkken yazılır: kapalı anlık görüntü eski Ki'yi silmeli
+                    for k in ("lqi_enabled", "q_i", "Ki", "lqi_ulim"):
+                        meta.pop(k, None)
                 meta.update({k: v for k, v in snap.items()
                              if k not in ("device_acknowledged_settings", THETA_SIGN_KEY, DEVICE_THETA_KEY)})
     meta["device_acknowledged_settings"] = ack
