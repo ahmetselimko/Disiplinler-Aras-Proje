@@ -30,6 +30,8 @@ DOC = ROOT / "docs" / "kabul_kriterleri.md"
 
 # ------------------------------------------------------------------ eşikler (belgeyle aynı)
 Q, R, TS = (10.0, 1.0, 100.0, 1.0), 0.1, 0.002     # arayüz varsayılanları (gui/state.py, rapor_sekilleri.py)
+AC1_TH0_DEG = 5.0           # dengede başlangıç açısı
+AC3_TH0_DEG = 180.0         # aşağıdan kalkış başlangıcı
 AC1_TH_DEG = 2.0            # dengede kalıcı |θ|
 AC1_T, AC1_WINDOW = 10.0, 2.0   # 10 s koşu, son 2 s değerlendirilir
 AC2A_X_M = 0.15             # dengede kalıcı |x|, bugünkü kabul (Coulomb ölü bandı ≈ 0.13 m)
@@ -71,12 +73,12 @@ def _deg(th):
 
 @pytest.fixture(scope="module")
 def balance_run(p, K):
-    return _sim(p, K, p, [0.0, 0.0, math.radians(5.0), 0.0], AC1_T)[0]
+    return _sim(p, K, p, [0.0, 0.0, math.radians(AC1_TH0_DEG), 0.0], AC1_T)[0]
 
 
 @pytest.fixture(scope="module")
 def swing_run(p, K):
-    return _sim(p, K, p, [0.0, 0.0, math.pi, 0.0], AC3_T)[0]
+    return _sim(p, K, p, [0.0, 0.0, math.radians(AC3_TH0_DEG), 0.0], AC3_T)[0]
 
 
 @pytest.fixture(scope="module")
@@ -127,7 +129,8 @@ def test_ac4_push_recovery(p, push_run):
     r = push_run
     assert "SWING_UP" not in r.mode and "FAULT" not in r.mode
     out = np.flatnonzero(_deg(r.th) > AC1_TH_DEG)
-    t_back = float(r.t[out[-1] + 1]) if len(out) else AC4_AT_S
+    assert len(out), "dürtme sarkacı ±2° dışına çıkarmadı: deney geçersiz"
+    t_back = float(r.t[out[-1] + 1])
     assert t_back - (AC4_AT_S + AC4_DUR_S) <= AC4_RECOVER_S
     assert evaluate_result(r, p).balanced
 
@@ -271,10 +274,10 @@ def test_doc_thresholds_match_tests():
     """Her eşik kendi AC satırının Eşik sütununda aranır (belgenin başka yerindeki aynı ifade sayılmaz)."""
     rows = _doc_rows()
     need = {
-        "AC-1": [f"≤ {AC1_TH_DEG:g}°", f"{AC1_T:g} s koşunun son {AC1_WINDOW:g} s", "mod hep BALANCE, FAULT yok"],
+        "AC-1": [f"{AC1_TH0_DEG:g}°'den", f"≤ {AC1_TH_DEG:g}°", f"{AC1_T:g} s koşunun son {AC1_WINDOW:g} s", "mod hep BALANCE, FAULT yok"],
         "AC-2a": [f"≤ {AC2A_X_M:g} m"],
         "AC-2b": [f"≤ {AC2B_X_M * 100:g} cm"],
-        "AC-3": [f"≤ {AC3_CATCH_S:g} s", f"{AC3_T:g} s"],
+        "AC-3": [f"θ₀ = {AC3_TH0_DEG:g}°", f"≤ {AC3_CATCH_S:g} s", f"{AC3_T:g} s"],
         "AC-4": [f"{AC4_F_N:g} N × {AC4_DUR_S * 1000:g} ms", f"t = {AC4_AT_S:g} s",
                  f"{AC4_RECOVER_S:g} s içinde ±{AC1_TH_DEG:g}°", "swing-up'a düşmez, FAULT yok"],
         "AC-5": [f"ray − {SOFT_MARGIN:g} m", "aynı adımda FAULT ve u = 0"],
