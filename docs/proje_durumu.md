@@ -98,6 +98,12 @@ Toplantı notları ve tahtadaki plana göre:
 * **Ray uzunluğu** 60 grubun hiçbirinde sağlamlığı ya da kalkan koşu sayısını değiştirmedi (yalnız iki grupta başarısızlığın biçimi değişti: ray ucuna çarpma ↔ düşüp yeniden kalkma); kalkan koşularda araba en fazla 0.34 m gitti: mevcut swing-up kazançlarıyla ±0.40 m yetiyor.
 * Varsayılanlar (eşikler #11, `rail_half`) değiştirilmedi; karar iki ekibin.
 
+### Kabul kriterleri (06.12.2026)
+[`kabul_kriterleri.md`](kabul_kriterleri.md): 13 ölçülebilir kriter (AC-1 … AC-12, AC-2 iki kademeli), her biri eşik, gerekçe, doğrulama yöntemi ve durumla. Sim/sanal ESP32 ile doğrulananların testi `tests/test_kabul_kriterleri.py` (~15 s). Geçenler: dengede \|θ\| ≤ 2°, \|x\| ≤ 0.15 m, aşağıdan kalkış ≤ 6 s, 0.5 N dürtmeden 1 s'de toparlanma, ray payı, bağlantı kopunca ≤ 1 s'de FAULT, acil stop, m ve l ±%5, homing < 3 mm. **Geçmeyen hedef:** dengede \|x\| ≤ 5 cm (AC-2b, `xfail`): 3 N Coulomb sürtünmesi LQR'da telafi edilmediğinden araba ≈ 0.13 m'de kalıyor. AC-10…12 (zamanlama, sensör arızası, model doğrulama) donanım planı olarak tabloda.
+
+| Denetim turu | Bulgu | Sonuç |
+|---|---|---|
+
 ## 4. Bağımsız kod incelemesi
 
 Kod, yazandan bağımsız bir yapay zekâ ajanına inceletildi. Ajan fizik denklemlerini kendisi türetip karşılaştırdı, testleri çalıştırdı ve şüphelendiği hataları küçük betiklerle doğruladı.
