@@ -57,11 +57,12 @@ def build_controllers(p, Ts: float = 0.002, Q=Q_DEFAULT, R=R_DEFAULT) -> list[Co
     Ad, Bd = c2d(A, B, Ts)
     K, _, ev = design_lqr(p, Q, R, Ts=Ts)
     lqr_c = np.log(ev.astype(complex)) / Ts
+    p_open = float(np.max(np.real(np.linalg.eigvals(A))))
     specs = [ControllerSpec("LQR", "K", K, list(lqr_c), stability_margins(Ad, Bd, K),
                             note=f"dlqr, Q = diag{tuple(Q)}, R = {R}")]
     for name, poles, note in (
             ("PP-ζ0.7", pp_zeta_poles(lqr_c), "LQR kutup büyüklükleri ikişer (geometrik ortalama), ζ = 0.7"),
-            ("PP-ITAE", pp_itae_poles(lqr_c), "4. derece ITAE deseni, ω0 = (Π|p_LQR|)^¼")):
+            ("PP-ITAE", pp_itae_poles(2.0 * p_open), "4. derece ITAE deseni, ω0 = 2·p_açık (PID iç döngüsüyle aynı kural)")):
         Kp, _ = design_pole_placement(p, poles, Ts)
         specs.append(ControllerSpec(name, "K", Kp, list(poles), stability_margins(Ad, Bd, Kp), note=note))
     g, info = select_cascade_pid(p, Ts)
@@ -120,6 +121,7 @@ def run_case(spec: ControllerSpec, nominal, real=None, th0_deg: float = 5.0, T: 
            "max_th_deg": float(np.degrees(np.max(np.abs(th[r.t >= t0])))),
            "max_x": float(np.max(np.abs(r.x))),
            "x_end_amp": float(np.max(np.abs(r.x[r.t >= r.t[-1] - 3.0]))),     # son 3 s: limit çevrim
+           "th_end_amp": float(np.degrees(np.max(np.abs(th[r.t >= r.t[-1] - 3.0])))),
            "rms_u": float(np.sqrt(np.mean(r.u[:-1] ** 2))),
            "effort": float(np.sum(r.u[:-1] ** 2) * dt),
            "sat_time": sat, "J": J}
@@ -251,5 +253,6 @@ def _aggregate(runs: list[dict]) -> dict:
             "upright_rate": sum(bool(r.get("upright")) for r in runs) / len(runs) if runs else 0.0,
             "t_settle_th": mean("t_settle_th", ok), "t_settle_x": mean("t_settle_x", ok),
             "max_th_deg": worst("max_th_deg"), "max_x": worst("max_x"), "x_end_amp": mean("x_end_amp", runs),
+            "th_end_amp": mean("th_end_amp", runs),
             "rms_u": mean("rms_u", runs), "effort": mean("effort", runs), "sat_time": mean("sat_time", runs),
             "J": mean("J", ok)}

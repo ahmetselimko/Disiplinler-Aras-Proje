@@ -98,6 +98,17 @@ Toplantı notları ve tahtadaki plana göre:
 * **Ray uzunluğu** 60 grubun hiçbirinde sağlamlığı ya da kalkan koşu sayısını değiştirmedi (yalnız iki grupta başarısızlığın biçimi değişti: ray ucuna çarpma ↔ düşüp yeniden kalkma); kalkan koşularda araba en fazla 0.34 m gitti: mevcut swing-up kazançlarıyla ±0.40 m yetiyor.
 * Varsayılanlar (eşikler #11, `rail_half`) değiştirilmedi; karar iki ekibin.
 
+### Denge kontrolcüsü karşılaştırması (06.12.2026)
+`python tools/kontrolcu_karsilastirma.py` → [`kontrolcu_karsilastirma.md`](kontrolcu_karsilastirma.md). LQR, iki kutup yerleştirme (PP-ζ0.7, PP-ITAE; kutup çarpımı LQR ile aynı) ve klasik ardışık ayarlı kaskad PID; hepsi aynı Supervisor, sensör, Kalman, Ts = 2 ms, ±12 V ile (yalnız simülasyon, tasarım değerleri, sürtünme telafisi kapalı).
+* LQR faz payı (68°), gecikme payı (84 ms) ve sarkaç darbesinde önde; iyi seçilmiş kutup yerleştirmeye (PP-ζ) göre fark küçük, ITAE desenine ve klasik ayarlı PID'ye göre büyük.
+* LQR'nin zayıf yanı: Coulomb sürtünmesiyle arabada ~±13 cm limit çevrim (integral yok; PID'de ~1.5 cm) ve gürültüde yüksek gerilim (1° gürültüde RMS 8.9 V, %70 oturma; PID 4.2 V, %100). LQI / sürtünme telafisi gerekçesi.
+* Kaskad PD-PD yapısı LQR'nin K'sını içerir: fark yapıda değil, ayar yöntemindedir.
+* Bağımsız inceleme (Sonnet alt ajanı):
+
+| Tur | Bulgu | Düzeltme |
+|---|---|---|
+| 1 | 12 bulgu, kod hatası yok: ITAE ω0 PID'den farklı kuralla seçilmiş (karikatür); değerlendirme metni JSON ile kısmen çelişkili ve abartılı; PID faz payı seçim kuralının sonucu olduğu yazılmamış; ±2° sınıfı eşik duyarlı; integral farkı "yöntem" diye sunulmuş; α=1 kararsızken paylar anlamsız; testler öz-referanslı | ITAE ω0 = 2·p_açık; tüm PID adaylarının payları raporda; son 3 s θ/x genlikleri eklendi; metin sayılara göre yeniden yazıldı; α=1 denetimi; gecikme payı–simülasyon, `_last_exit`, `_aggregate` testleri |
+
 ## 4. Bağımsız kod incelemesi
 
 Kod, yazandan bağımsız bir yapay zekâ ajanına inceletildi. Ajan fizik denklemlerini kendisi türetip karşılaştırdı, testleri çalıştırdı ve şüphelendiği hataları küçük betiklerle doğruladı.

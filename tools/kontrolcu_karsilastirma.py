@@ -184,13 +184,12 @@ def markdown(res, figs) -> str:
     g = C.get("PID kaskad", {}).get("gains")
     if g:
         ex = C["PID kaskad"]["extra"]
-        tried = ", ".join(f"{t['separation']:g}× → " + (f"PM {t['phase_margin_deg']:.0f}°" if t["stable"] else "kararsız")
-                          for t in ex["tried"])
+        tried = ", ".join(f"{t['separation']:g}× → " + (f"PM {t['phase_margin_deg']:.0f}° / {t['delay_margin_ms']:.0f} ms"
+                                                           if t["stable"] else "kararsız") for t in ex["tried"])
         L += ["", "**Kutup yerleştirme kutupları.** LQR'nin kendi kutuplarını vermek aynı K'yı üretir (anlamsız). "
-              "Bunun yerine iki \"elle seçim\" yapıldı; ikisinde de kutup çarpımı (dolayısıyla konum kazancı K[0]) "
-              "LQR ile aynıdır: **PP-ζ0.7** LQR kutuplarını büyüklüğe göre ikişer gruplayıp her grubun geometrik "
-              "ortalamasında ζ = 0.7'lik çift kullanır (\"ders kitabı sönümü\", aynı bant genişliği); **PP-ITAE** "
-              "standart 4. derece ITAE desenidir (sık önerilen hazır desen). Tasarım ayrık: "
+              "Bunun yerine iki \"elle seçim\" yapıldı; **PP-ζ0.7** LQR kutuplarını büyüklüğe göre ikişer gruplayıp her grubun geometrik "
+              "ortalamasında ζ = 0.7'lik çift kullanır (\"ders kitabı sönümü\", aynı bant genişliği; kutup çarpımı, dolayısıyla konum kazancı K[0] LQR ile aynı); **PP-ITAE** "
+              "standart 4. derece ITAE desenidir; ω0 = 2·p_açık, yani PID iç döngüsüyle aynı hız kuralı. Tasarım ayrık: "
               "`place_poles(Ad, Bd, e^{p·Ts})`.", "",
               "**Kaskad PID** (θ sola pozitif): θ_ref = sat(Kpx·x + Kdx·ẋ, ±10°), "
               "u = −(Kpθ·(θ − θ_ref) + Kdθ·θ̇ + Kiθ·∫(θ − θ_ref)dt); türevler LQR'nin gördüğü aynı kestirilmiş "
@@ -201,8 +200,9 @@ def markdown(res, figs) -> str:
               "araba hızını belirlediği için (u→θ'nın s ≈ 0'da sıfırı var) iç döngü tek başına I terimi olmadan "
               "kararlı olamaz; Kiθ burada gereklidir.",
               f"2. Dış (konum) döngü: yavaş çift ζ = 0.7, ω_dış = ω_iç / ayrım. Ayrım büyütülerek ayrık modelde "
-              f"kararlı ve faz payı ≥ 30° olan ilk değer seçildi ({tried}). Seçilen: {ex['separation']:g}×, "
-              f"ω_dış = {ex['w_out']:.2f} rad/s.",
+              f"kararlı ve faz payı ≥ 30° olan ilk (en hızlı dış döngülü) değer seçildi. Tüm adaylar (faz / gecikme "
+              f"payı): {tried}. Seçilen: {ex['separation']:g}×, ω_dış = {ex['w_out']:.2f} rad/s. **PID'nin faz payı "
+              "bu kuralın sonucudur**: daha yavaş dış döngü payı büyütür, konum dönüşünü yavaşlatır.",
               f"3. Kazançlar: Kpθ = {g['Kp_th']:.1f} V/rad, Kdθ = {g['Kd_th']:.2f} V·s/rad, Kiθ = {g['Ki_th']:.0f} "
               f"V/(rad·s), Kpx = {g['Kp_x']:.4f} rad/m, Kdx = {g['Kd_x']:.4f} rad·s/m.", "",
               "Not: Kiθ = 0 iken kaskad PD-PD, K = [−Kpθ·Kpx, −Kpθ·Kdx, Kpθ, Kdθ] statik geri beslemesine eşittir; "
@@ -210,7 +210,9 @@ def markdown(res, figs) -> str:
               "Kpx = {0:.3f}, Kdx = {1:.3f}). Yani".format(-C["LQR"]["K"][0] / C["LQR"]["K"][2],
                                                            -C["LQR"]["K"][1] / C["LQR"]["K"][2],
                                                            C["LQR"]["K"][2], C["LQR"]["K"][3]) + " **fark yapıda değil, ayar yönteminde**: LQR dört kazancı tek bir "
-              "maliyetle birlikte seçer; klasik ardışık ayar döngüleri tek tek ve bant ayrımı varsayımıyla seçer."]
+              "maliyetle birlikte seçer; klasik ardışık ayar döngüleri tek tek ve bant ayrımı varsayımıyla seçer. "
+              "Ancak buradaki PID'de LQR ve PP'de olmayan bir **integral** var (5. mertebe): sürtünmeye karşı "
+              "üstünlüğü yöntemden değil bu integralden gelir; LQR'nin integralli karşılığı LQI'dir (ayrı çalışma)."]
     L += ["", "## Kararlılık payları (doğrusal, ayrık, girişten kırılmış döngü, ideal durum ölçümü)", "",
           hdr, sep,
           row("Kazanç aralığı (u → α·u kararlı)", lambda c: f"{_f(c['margins']['gain_min'])} – {_f(c['margins']['gain_max'], '{:.3g}', '∞')}"),
@@ -226,10 +228,11 @@ def markdown(res, figs) -> str:
               row(f"{lab}: θ oturma (±2°) [s]", lambda c, k=key: _f(sa(k)(c).get("t_settle_th"))),
               row(f"{lab}: x oturma (±2 cm) [s]", lambda c, k=key: _f(sa(k)(c).get("t_settle_x"), none="oturmadı")),
               row(f"{lab}: max abs(x) [cm]", lambda c, k=key: _f(100 * sa(k)(c)["max_x"], "{:.1f}") if "max_x" in sa(k)(c) else "—"),
+              row(f"{lab}: son 3 s max abs(θ) [°]", lambda c, k=key: _f(sa(k)(c).get("th_end_amp"))),
               row(f"{lab}: son 3 s max abs(x) [cm]", lambda c, k=key: _f(100 * sa(k)(c)["x_end_amp"], "{:.1f}") if "x_end_amp" in sa(k)(c) else "—"),
               row(f"{lab}: RMS u [V] / ∫u²dt [V²s]", lambda c, k=key: f"{_f(sa(k)(c).get('rms_u'))} / {_f(sa(k)(c).get('effort'), '{:.0f}')}"),
               row(f"{lab}: doyum süresi [s]", lambda c, k=key: _f(sa(k)(c).get("sat_time"), "{:.3f}")),
-              row(f"{lab}: LQR maliyeti J", lambda c, k=key: _f(sa(k)(c).get("J"), "{:.2f}"))]
+              row(f"{lab}: J (LQR'nin kendi maliyeti; LQR lehine taraflı)", lambda c, k=key: _f(sa(k)(c).get("J"), "{:.2f}"))]
     np_ = S["nominal_push"]
     L += ["", f"## S2/S3 — dürtme (t = 1 s, 50 ms darbe, θ0 = 0)", "", hdr, sep]
     for tgt, lab in (("pole", f"Sarkaca {np_['pole']:g} N"), ("cart", f"Arabaya {np_['cart']:g} N")):
@@ -253,9 +256,10 @@ def markdown(res, figs) -> str:
           row("Ort. RMS u [V]", lambda c: _f(c["param_mc"]["rms_u"])),
           row("Ort. doyum [s]", lambda c: _f(c["param_mc"]["sat_time"], "{:.3f}"))]
     L += ["", f"## S5 — sensör gürültüsü (θ0 = 5°, her düzeyde {S['noise_seeds']} tohum)", "",
-          "Hücre: oturma oranı / ayakta kalma oranı / RMS u [V] / son 3 s ort. max abs(x) [cm]", "", hdr, sep]
+          "Hücre: oturma oranı / ayakta kalma oranı / RMS u [V] / son 3 s ort. max abs(θ) [°] / son 3 s ort. max abs(x) [cm]",
+          "", hdr, sep]
     for lv in next(iter(C.values()))["noise"]:
-        L.append(row(lv, lambda c, k=lv: f"{100 * c['noise'][k]['success_rate']:.0f} % / {100 * c['noise'][k]['upright_rate']:.0f} % / {_f(c['noise'][k]['rms_u'])} / "
+        L.append(row(lv, lambda c, k=lv: f"{100 * c['noise'][k]['success_rate']:.0f} % / {100 * c['noise'][k]['upright_rate']:.0f} % / {_f(c['noise'][k]['rms_u'])} / {_f(c['noise'][k]['th_end_amp'])} / "
                      + _f(None if c['noise'][k]['x_end_amp'] is None else 100 * c['noise'][k]['x_end_amp'], "{:.1f}")))
     L += ["", "## Şekiller", ""]
     for title, path in figs:
@@ -270,18 +274,23 @@ def markdown(res, figs) -> str:
           "yaklaşabilir — PD-PD yapısı LQR'nin K'sını zaten içerir. Kutup yerleştirmede de LQR'ye yakın kutup "
           "seçen biri LQR'ye yakın sonuç alır; LQR'nin farkı bu seçimi sistematik ve tek ayar düğmesiyle "
           "(Q, R) yapmasıdır.",
+          "- ✓/~ ayrımı ±2° eşiğine duyarlıdır (limit çevrim genliği eşiğe yakınsa sınıf değişir); bu yüzden "
+          "son 3 s θ ve x genlikleri sayısal olarak da verildi. Oturma yalnız θ'ya bakar; x ayrı satırdadır.",
+          "- Faz payı 4000 noktalı frekans ızgarasında interpolasyonsuz bulunur (≈ ±1°).",
           "- m veya l değişince I sabit tutuldu (tek parametre sapması, hassasiyet aracıyla aynı yaklaşım)."]
     return "\n".join(L) + "\n"
 
 
-DEGERLENDIRME = """**Kısa cevap (\"neden LQR?\"):** Aynı koşullarda LQR, elle seçilen kutup yerleştirmeye göre belirgin biçimde daha dayanıklı: en büyük faz payı (68° / PP-ζ 43° / PID 32° / ITAE 6°), en büyük gecikme payı (84 ms) ve en büyük düşmeden karşılanan sarkaç darbesi (0.75 N × 50 ms). Parametre hatasında (±%20, tek tek ve Monte Carlo) LQR ve PID her durumda oturdu; PP-ζ ayakta kaldı ama sürtünmeyle ±2° dışında salındı; \"hazır\" ITAE deseni neredeyse her senaryoda başarısız (faz payı 6°): kutupları sezgiyle seçmek bu tesiste risklidir. LQR'nin asıl avantajı yapı değil yöntemdir: dört kazancı tek bir Q/R ayarıyla, iyi payları garanti ederek birlikte seçer.
+DEGERLENDIRME = """Sayılar yukarıdaki tablolardan (aynı JSON); tasarım parametreleriyle, ölçülmemiş T_f ile.
 
-**LQR'nin zayıf kaldığı yerler (dürüst değerlendirme):**
-- *Coulomb sürtünmesi → arabada limit çevrim.* Modeldeki T_f ile LQR (integral etkisi yok) arabayı ±13 cm civarında salındırıyor; x hiç ±2 cm'ye oturmuyor. Kaskad PID'nin açı integrali bunu sönümlüyor (son 3 s'de ~1.5 cm, 5° yanıtta J daha küçük). Sürtünmesiz tesiste fark kayboluyor (hepsi oturuyor, LQR x'i 2.7 s'de oturtuyor). Çözüm yolu: LQI (integral eklenmiş LQR; ayrı çalışma) veya ölçülmüş sürtünme telafisi.
-- *Ölçüm gürültüsü.* LQR'nin büyük θ̇ kazancı (K[3] ≈ 14) gürültüyü gerilime taşıyor: 1°/2 mm gürültüde RMS u 8.9 V ve oturma oranı %70 (yine de hiç düşmedi). Düşük Kdθ'lı PID aynı gürültüde 4.2 V ve %100. Q/R ile θ̇ ağırlığını azaltmak ya da hız kestirimini iyileştirmek bunu değiştirir.
-- PID yalnız sarkaç darbesinde ve faz/gecikme payında LQR'nin gerisinde; sürtünme ve gürültüde önde. Yani \"LQR her ölçütte en iyi\" demek yanlış olur: kazancı dayanıklılık payları ve sistematik tasarım, kaybı integral etkisi olmaması ve gürültü duyarlılığıdır.
+**Kısa cevap ("neden LQR?").** LQR, en büyük kararlılık paylarını tek bir Q/R ayarıyla ve tasarımcı kutup seçmeden veriyor: faz payı 68° (PP-ζ 43°, PID 32°, ITAE 26°), gecikme payı 84 ms (PP-ζ 78, PID 36, ITAE 22). Düşmeden karşılanan sarkaç darbesinde de önde (0.75 N; PP-ζ 0.70, PID 0.62, ITAE 0.30 N × 50 ms). Bu fark iyi ayarlanmış kutup yerleştirmeye (PP-ζ) göre **küçük**, ITAE desenine ve klasik ayarlı PID'ye göre büyüktür. Kazanç aralığında LQR en iyi değil (0.48–59; PP-ζ 0.69–296, PID 0.30–148): üst sınırı en düşük olan LQR'dir, ama 59 kat yine de çok geniştir. LQR'nin asıl artısı yöntemdir: kutupları elle aramadan, iyi payları sistematik olarak veriyor. Elle seçimin riski de görülüyor: aynı hız kuralıyla seçilen ITAE gürültüde ve parametre hatasında düşüyor (MC %52, 0.1° gürültüde %40).
 
-Bu sonuçlar ölçülmemiş T_f ve tasarım parametrelerine bağlıdır; sürtünme ölçülünce kıyas yeniden koşulmalıdır."""
+**LQR'nin zayıf kaldığı yerler.**
+- *Coulomb sürtünmesi → arabada limit çevrim.* İntegral etkisi olmayan LQR ve PP-ζ arabayı ~±13–15 cm salındırıyor; x ±2 cm'ye hiç oturmuyor. PP-ζ'de bu salınım θ'yı da ±2.1°'ye taşıyor ("~"). İntegralli PID ve ITAE x'i ~0.4–1.5 cm'de tutuyor. Sürtünmesiz tesiste fark kayboluyor: hepsi oturuyor, LQR x'i 2.7 s'de oturtuyor. Bu üstünlük PID yönteminden değil, **integralden** geliyor. Çözüm: LQI (ayrı çalışma) ya da ölçülmüş sürtünme telafisi.
+- *Ölçüm gürültüsü.* LQR'nin gerilimi gürültüyle hızla büyüyor: 1°/2 mm'de RMS u 8.9 V, ±2° oturma %70 (hiç düşmedi). PID aynı gürültüde 4.2 V ile %100 oturuyor. LQR'nin hız kazançları PID'ninkinden çok büyük (ẋ: 46.6 / 8.3, θ̇: 14.4 / 3.5). Hangisinin baskın olduğu ayrıca ölçülmedi. Q/R'de hız ağırlıklarını düşürmek ya da hız kestirimini iyileştirmek bunu değiştirir.
+- *J.* LQR kendi maliyetinde (5°, sürtünmeli) PID'nin gerisinde (6.8 / 4.1). Sürtünmesizde de PP-ζ'nin (0.75 / 0.84) gerisinde. J sürtünme, kestirim ve kuantalama içerdiğinden LQR'nin doğrusal optimumu burada geçerli değil.
+
+**Sonuç.** "LQR her ölçütte en iyi" demek yanlış olur. Doğru cümle: LQR, en büyük faz/gecikme payını tek düğmeyle ve sistematik olarak veriyor. Kaybı ise integral etkisinin olmaması ve gürültüye duyarlılığı. Sunum için öneri: LQR + integral (LQI) ya da sürtünme telafisi. Sürtünme ölçülünce kıyas yeniden koşulmalı."""
 
 
 def main(argv=None):

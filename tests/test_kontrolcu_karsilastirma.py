@@ -34,12 +34,12 @@ def specs(p):
 def test_pole_placement_places_requested_discrete_poles(p):
     K, _, ev = design_lqr(p, [10, 1, 100, 1], .1, Ts=TS)
     lqr_c = np.log(ev.astype(complex)) / TS
-    for poles in (pp_zeta_poles(lqr_c), pp_itae_poles(lqr_c)):
+    for poles in (pp_zeta_poles(lqr_c), pp_itae_poles(13.3)):
         Kp, got = design_pole_placement(p, poles, TS)
         want = np.exp(np.asarray(poles) * TS)
         assert np.allclose(np.sort_complex(got), np.sort_complex(want), atol=1e-8)
-        # kutup çarpımı LQR ile aynı (karşılaştırılabilir seçim; ITAE katsayıları 3-4 haneli)
-        assert np.prod(np.abs(poles)) == pytest.approx(np.prod(np.abs(lqr_c)), rel=1e-3)
+    # PP-ζ: kutup çarpımı LQR ile aynı (karşılaştırılabilir seçim)
+    assert np.prod(np.abs(pp_zeta_poles(lqr_c))) == pytest.approx(np.prod(np.abs(lqr_c)), rel=1e-9)
 
 
 def test_cascade_tuning_hits_its_pole_targets(p):
@@ -56,7 +56,8 @@ def test_selected_cascade_meets_documented_rule(p):
     g, info = select_cascade_pid(p, TS)
     assert info["margins"]["phase_margin_deg"] >= 30.0
     # daha küçük ayrımlar kuralı sağlamamış olmalı (ilk sağlayan seçilir)
-    assert all(not (t["stable"] and t["phase_margin_deg"] >= 30) for t in info["tried"][:-1])
+    i = [t["separation"] for t in info["tried"]].index(info["separation"])
+    assert all(not (t["stable"] and t["phase_margin_deg"] >= 30) for t in info["tried"][:i])
 
 
 def test_all_controllers_stable_in_discrete_linear_model(p, specs):
@@ -142,3 +143,43 @@ def test_tool_quick_run_writes_report(tmp_path):
     assert (tmp_path / "media" / "kontrolcu" / "kontrolcu_ozet.png").exists()
     tool.main(["--json-den", "--output", str(out)])          # simülasyonsuz yeniden üretim
     assert out.read_text(encoding="utf-8").startswith("# Denge")
+
+
+def test_margins_nan_when_nominal_unstable(p):
+    A, B = linearize(p)
+    Ad, Bd = c2d(A, B, TS)
+    m = stability_margins(Ad, Bd, np.zeros((1, 4)))        # açık çevrim kararsız
+    assert math.isnan(m["gain_min"]) and m["delay_margin_steps"] == 0
+
+
+def test_delay_margin_matches_nonlinear_sim(p, specs):
+    """Doğrusal gecikme payı, ideal sensörlü (sürtünmesiz) simülasyonda d kararlı / d+k kararsız ile tutarlı."""
+    import copy
+    from pendulum_lab.sim.simulator import simulate_closed_loop
+    q = copy.deepcopy(p)
+    q.motor.T_f = 0.0
+    d = specs["LQR"].margins["delay_margin_steps"]
+
+    def amp(delay):
+        sup = specs["LQR"].supervisor(q, TS)
+        r = simulate_closed_loop(q, sup, [0, 0, math.radians(0.5), 0], 3.0, sensor=None, delay_steps=delay)
+        th = np.abs(r.th)
+        return th[r.t >= 2.0].max(), th[(r.t >= 1.0) & (r.t < 2.0)].max(), "BALANCE" == r.mode[-1]
+    late, early, ok = amp(d - 2)
+    assert ok and late <= early                        # sönüyor
+    late, early, ok = amp(d + 6)
+    assert (not ok) or late > early                    # büyüyor ya da düştü
+
+
+def test_last_exit_and_aggregate():
+    from pendulum_lab.analysis.kontrolcu_kiyas import _aggregate, _last_exit
+    t = np.arange(6.0)
+    assert _last_exit(t, np.array([1, 1, 0, 0, 0, 0], bool), 0.0) == 2.0
+    assert _last_exit(t, np.zeros(6, bool), 0.0) == 0.0
+    assert _last_exit(t, np.array([0, 0, 0, 0, 0, 1], bool), 0.0) is None     # sonda hâlâ dışarıda
+    runs = [{"success": True, "upright": True, "rms_u": 1.0, "max_x": .1, "t_settle_th": 2.0},
+            {"success": False, "upright": True, "rms_u": 3.0, "max_x": .3},
+            {"success": False, "upright": False, "status": "IRAKSADI"}]
+    a = _aggregate(runs)
+    assert a["success_rate"] == pytest.approx(1 / 3) and a["upright_rate"] == pytest.approx(2 / 3)
+    assert a["rms_u"] == 2.0 and a["max_x"] == .3 and a["t_settle_th"] == 2.0

@@ -57,9 +57,8 @@ def pp_zeta_poles(lqr_poles_c, zeta: float = 0.7):
     return pair(math.sqrt(mags[0] * mags[1]), zeta) + pair(math.sqrt(mags[2] * mags[3]), zeta)
 
 
-def pp_itae_poles(lqr_poles_c):
-    """4. derece ITAE deseni; ω0 = (Π|p_LQR|)^(1/4) → kutup çarpımı LQR ile aynı."""
-    w0 = float(np.prod(np.abs(np.asarray(lqr_poles_c)))) ** 0.25
+def pp_itae_poles(w0: float):
+    """4. derece ITAE deseni, ω0 ölçeğinde. Kıyasta ω0 = 2·p_açık (PID iç döngüsüyle aynı hız kuralı)."""
     return list(ITAE4 * w0)
 
 
@@ -161,16 +160,20 @@ def select_cascade_pid(p: PendulumParams, Ts: float, min_pm_deg: float = 30.0, w
     payı ≥ min_pm_deg (klasik asgari hedef 30°) olan İLK (en hızlı dış döngülü) ayarı seçer."""
     A, B = linearize(p)
     Ad, Bd = c2d(A, B, Ts)
-    tried = []
-    for sep in separations:
+    tried, chosen = [], None
+    for sep in separations:                      # hepsi hesaplanır (raporda gösterilir), ilk sağlayan seçilir
         g, info = tune_cascade_pid(p, w_in=w_in, separation=sep)
         m = stability_margins(Ad, Bd, cascade_equivalent_K(g), g.Ki_th, cascade_e_vec(g), Ts, max_delay=60)
-        stable = m["gain_min"] < 1.0 < m["gain_max"]
-        tried.append({"separation": sep, "stable": stable, "phase_margin_deg": m["phase_margin_deg"]})
-        if stable and m["phase_margin_deg"] >= min_pm_deg:
-            info.update(separation=sep, tried=tried, margins=m)
-            return g, info
-    raise RuntimeError(f"Faz payı ≥ {min_pm_deg}° veren kaskad ayar bulunamadı: {tried}")
+        stable = bool(np.isfinite(m["gain_min"]))
+        tried.append({"separation": sep, "stable": stable, "phase_margin_deg": m["phase_margin_deg"],
+                      "delay_margin_ms": m["delay_margin_ms"]})
+        if chosen is None and stable and m["phase_margin_deg"] >= min_pm_deg:
+            chosen = (g, info, sep, m)
+    if chosen is None:
+        raise RuntimeError(f"Faz payı ≥ {min_pm_deg}° veren kaskad ayar bulunamadı: {tried}")
+    g, info, sep, m = chosen
+    info.update(separation=sep, tried=tried, margins=m)
+    return g, info
 
 
 class CascadePIDSupervisor(Supervisor):
@@ -245,6 +248,10 @@ def stability_margins(Ad, Bd, K, Ki: float = 0.0, e_vec=None, Ts: float = 0.002,
         return bool(np.max(np.abs(np.linalg.eigvals(
             closed_loop_matrix(Ad, Bd, K, Ki, e_vec, Ts, alpha, delay)))) < 1.0)
 
+    if not stable():                   # α = 1'de kararsız: paylar tanımsız
+        return {"gain_min": math.nan, "gain_max": math.nan, "phase_margin_deg": math.nan,
+                "crossover_rad_s": None, "delay_margin_steps": 0, "delay_margin_ms": 0.0}
+
     def edge(lo, hi):                  # lo kararlı, hi kararsız; ikiye bölme (log ölçekte)
         for _ in range(60):
             mid = math.sqrt(lo * hi)
@@ -273,10 +280,9 @@ def stability_margins(Ad, Bd, K, Ki: float = 0.0, e_vec=None, Ts: float = 0.002,
         if m < pm:
             pm, wc = m, float(w[i])
     dmax = 0
-    if stable():
-        for d in range(1, max_delay + 1):
-            if not stable(1.0, d):
-                break
-            dmax = d
+    for d in range(1, max_delay + 1):
+        if not stable(1.0, d):
+            break
+        dmax = d
     return {"gain_min": a_min, "gain_max": a_max, "phase_margin_deg": pm, "crossover_rad_s": wc,
             "delay_margin_steps": dmax, "delay_margin_ms": dmax * Ts * 1e3}
