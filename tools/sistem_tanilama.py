@@ -56,6 +56,16 @@ def main(argv=None) -> int:
 
     if not a.basamak and not a.salinim:
         ap.error("en az biri gerekli: --basamak ya da --salinim")
+    if a.ikinci and (a.dm is None or a.L is None):
+        ap.error("--ikinci için --dm ve --L gerekli")
+    try:
+        return _run(a)
+    except ValueError as e:                       # beklenen veri hataları: traceback yerine açık mesaj
+        print(f"\nHATA: {e}", file=sys.stderr)
+        return 2
+
+
+def _run(a) -> int:
     base = load_params(a.params)
     m = a.m if a.m is not None else base.m
     fig_dir = a.grafik or (a.basamak[0] if a.basamak else a.salinim).parent
@@ -97,8 +107,6 @@ def main(argv=None) -> int:
               f"RMSE {fit1.rmse_deg:.3f}°")
         _warn(fit1.warnings)
         if a.ikinci:
-            if a.dm is None or a.L is None:
-                ap.error("--ikinci için --dm ve --L gerekli")
             fit2 = S.fit_free_swing(load_recording(a.ikinci), max_amp_deg=a.max_genlik)
             sources.append(a.ikinci.name)
             fits.append(fit2)

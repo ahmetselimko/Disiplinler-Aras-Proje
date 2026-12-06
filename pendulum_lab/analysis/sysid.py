@@ -39,6 +39,7 @@ import numpy as np
 from ..model.params import PendulumParams
 
 G_DEFAULT = 9.81
+METHOD_I = "tek kayıt (m, I bilinen; l kaba)"
 
 
 # ============================================================ kayıt dilimleri
@@ -162,6 +163,8 @@ def fit_cart_steps(segments: list[CartSegment], M_t: float, guess: tuple | None 
         vmax = max(float(np.max(np.abs(np.diff(s.x) / np.maximum(np.diff(s.t), 1e-6)))) for s in segments)
         a0 = c0 * vmax / (0.7 * max(levels or [1.0]))
         p0 = np.array([a0, c0, 0.3 * a0 * min(levels or [1.0]), 0.3 * a0 * min(levels or [1.0])])
+    # sınırların içinde başla (ör. parametre dosyasında T_f = 0 → F_c tahmini 0 olurdu)
+    p0 = np.maximum(p0, 0.02 * np.abs(p0[0]) + 1e-3)
 
     def residuals(q):
         a, c, fp, fn = q
@@ -387,7 +390,7 @@ def pendulum_from_swing(fit: SwingFit, m: float, *, l: float | None = None, I: f
     if len(roots) == 2 and abs(roots[0] - roots[1]) < 0.3 * max(roots):
         warnings.append("İki kök birbirine yakın: l, I'daki hataya çok duyarlı. l'yi dengeleyerek ölçüp --l ile verin "
                         "ya da iki kayıt yöntemini kullanın.")
-    return PendulumEstimate(m=m, l=l, I=I, J=J, c=2 * fit.sigma * J, method="tek kayıt (m, I bilinen)",
+    return PendulumEstimate(m=m, l=l, I=I, J=J, c=2 * fit.sigma * J, method=METHOD_I,
                             warnings=warnings)
 
 
@@ -425,7 +428,8 @@ def propose_params(base: PendulumParams, cart: CartFit | None = None, motor: Mot
                    pend: PendulumEstimate | None = None, M: float | None = None,
                    source: str = "") -> tuple[dict, list[tuple[str, float, float]]]:
     """Ölçülenleri base'e uygulayıp params.json biçiminde sözlük ve (ad, eski, yeni) satırları döndürür.
-    `placeholder` yalnız hem araba/motor hem sarkaç ölçüldüyse False olur."""
+    `placeholder` yalnız her şey gerçekten ölçüldüyse False olur: araba/motor (M tartılmış, R ölçülmüş) ve sarkaç
+    (l ölçülmüş ya da iki kayıt yöntemi; I'dan çözülen kaba l sayılmaz)."""
     d = base.to_dict()
     rows: list[tuple[str, float, float]] = []
 
@@ -455,7 +459,9 @@ def propose_params(base: PendulumParams, cart: CartFit | None = None, motor: Mot
                         f"R {'ölçüldü' if motor.R_measured else 'ölçülmedi'})")
     if pend is not None:
         measured.append(f"sarkaç serbest salınım ({pend.method})")
-    d["placeholder"] = not (cart is not None and motor is not None and pend is not None) and bool(base.placeholder)
+    complete = (cart is not None and motor is not None and motor.R_measured and M is not None
+                and pend is not None and pend.method != METHOD_I)
+    d["placeholder"] = False if complete else bool(base.placeholder)
     note = "Sistem tanılama ile ölçüldü: " + "; ".join(measured) + (f". Kaynak: {source}" if source else "")
     d["_aciklama"] = note + ". Ölçülmeyen alanlar önceki dosyadan: " + (base.note or "")
     d["note"] = note

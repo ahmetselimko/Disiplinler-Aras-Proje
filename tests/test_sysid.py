@@ -178,6 +178,22 @@ def test_cart_fit_is_independent_of_initial_guess(truth, steps):
     assert b.alpha == pytest.approx(a.alpha, rel=0.01) and b.F_c == pytest.approx(a.F_c, rel=0.03)
 
 
+def test_zero_friction_guess_does_not_crash(truth, steps):
+    """İnceleme tur 1 (B2): parametre dosyasında T_f = 0 → ilk tahmin sınır dışı kalmamalı."""
+    fit = S.fit_cart_steps(S.step_segments(steps[0]), truth.M_eff + truth.m, guess=(2.0, 50.0, 0.0))
+    assert fit.F_c == pytest.approx(truth.F_coulomb, rel=0.15)
+
+
+def test_mock_rejects_non_numeric_fields_like_firmware(truth):
+    """İnceleme tur 1 (B5): firmware is<float>() ister; "3" ve null reddedilir, cihaz çökmez."""
+    for V in ("3", None, True):
+        dev, out = make_device(truth)
+        dev.feed(json.dumps({"cmd": "step", "V": V, "dur": 0.3}).encode() + b"\n")
+        dev.step()
+        a = _acks(out, "step")[-1]
+        assert not a["ok"] and "V aralık dışı" in a["msg"]
+
+
 def test_single_voltage_warns(truth):
     session, _ = step_recording(truth, voltages=(3.0,))
     fit = S.fit_cart_steps(S.step_segments(session), truth.M_eff + truth.m)
@@ -251,6 +267,11 @@ def test_propose_params_is_valid_and_clears_placeholder_only_when_complete(truth
     assert d["placeholder"] is True and {r[0] for r in rows} >= {"M", "motor.Kt", "motor.T_f", "b"}
     d, rows = S.propose_params(base, fit, sp, pend, M=truth.M, source="x.csv")
     assert d["placeholder"] is False and "x.csv" in d["_aciklama"]
+    # inceleme tur 1 (B3): ölçülmemiş girdiyle placeholder kalkmaz
+    assert S.propose_params(base, fit, sp, pend, M=None)[0]["placeholder"] is True            # M tartılmadı
+    assert S.propose_params(base, fit, S.split_motor(fit, base), pend, M=truth.M)[0]["placeholder"] is True  # R yok
+    rough = S.pendulum_from_swing(swing, truth.m, I=truth.I, l_hint=truth.l)
+    assert S.propose_params(base, fit, sp, rough, M=truth.M)[0]["placeholder"] is True        # l kaba
     assert d["motor"]["gear"] == base.motor.gear and d["l"] == truth.l
 
 
@@ -281,6 +302,8 @@ def test_cli_end_to_end(tmp_path, truth, steps, capsys):
     assert p.J == pytest.approx(truth.J, rel=0.01) and d["placeholder"] is False
     assert (tmp_path / "tanilama_araba.png").exists() and (tmp_path / "tanilama_sarkac.png").exists()
     assert sistem_tanilama.main(["--salinim", str(tmp_path / "salinim.csv"), "--yaz", str(out)]) == 1   # üzerine yazmaz
+    # veri hatası traceback değil, açık mesaj ve çıkış kodu 2 (salınım kaydında salınım yok)
+    assert sistem_tanilama.main(["--salinim", str(tmp_path / "basamak.csv"), "--l", "0.1"]) == 2
     assert "Önerilen" in capsys.readouterr().out
 
 
@@ -301,4 +324,15 @@ def test_gui_step_button_sends_command(monkeypatch):
     assert sent == [("set_param", {"telemetry_hz": 500}), ("step", {"V": 4.0, "dur": 0.3})]
     tab.handle_message(P.Event("step", {"ok": True, "V": 4.0, "dur": 0.3}))
     assert sent[-1] == ("set_param", {"telemetry_hz": 200})
+    # inceleme tur 1 (B1): reddedilen, FAULT'la ya da DURDUR'la biten testte de 200 Hz'e döner (bir kez)
+    for end in (lambda: tab.handle_message(P.Ack("step", False, "araba ortada değil")),
+                lambda: tab.handle_message(P.Event("fault", {"reason": "rail"})),
+                lambda: tab.send_mode_cmd("stop")):
+        sent.clear()
+        tab.step_test()
+        end()
+        assert sent.count(("set_param", {"telemetry_hz": 200})) == 1
+    sent.clear()
+    tab.handle_message(P.Event("fault", {"reason": "rail"}))            # test yokken hız komutu gitmez
+    assert sent == []
     assert not tab.b_step.isEnabled() and app is not None             # bağlı değilken kapalı

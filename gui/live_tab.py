@@ -208,6 +208,7 @@ class LiveTab(QtWidgets.QWidget):
         right.addWidget(self.log, 1)
 
         self._stopped = False      # son mod komutu DURDUR muydu (IDLE "Durduruldu" gösterilir)
+        self._step_fast = False    # basamak testi için telemetri 500 Hz'e alındı mı
         self.b_home.clicked.connect(lambda: self.send_mode_cmd("home"))
         self.b_gyro_mix.clicked.connect(self._send_gyro_mix)
         self.b_calib.clicked.connect(lambda: state.send("calib"))
@@ -236,7 +237,15 @@ class LiveTab(QtWidgets.QWidget):
         if self.state.send("set_param", gyro_mix=v):
             self.state.gyro_mix = v
 
+    def _end_step_rate(self):
+        """Basamak testi bitti / reddedildi / iptal oldu: telemetriyi varsayılan hızına döndür (bir kez)."""
+        if self._step_fast:
+            self._step_fast = False
+            self.state.send("set_param", telemetry_hz=DEFAULT_TELEMETRY_HZ)
+
     def send_mode_cmd(self, cmd: str):
+        if cmd == "stop":
+            self._end_step_rate()
         # start reddedilebilir: kabul edilirse mod zaten IDLE'dan çıkar, "Durduruldu" burada silinmez
         if self.state.send(cmd) and cmd != "start":
             self._stopped = cmd == "stop"
@@ -266,9 +275,12 @@ class LiveTab(QtWidgets.QWidget):
                 "elinizi acil stop'ta tutun.\n\nBaşlatılsın mı?")
             if ans != QtWidgets.QMessageBox.Yes:
                 return
-        # gerilim geçişleri kayıtta tam görünsün: test süresince 500 Hz telemetri (step olayında 200'e döner)
+        # gerilim geçişleri kayıtta tam görünsün: test süresince 500 Hz telemetri. Test bitince, reddedilince,
+        # FAULT'ta ya da DURDUR'da 200 Hz'e döner (_end_step_rate)
         if self.state.send("set_param", telemetry_hz=ST_TELEMETRY_HZ):
-            self.state.send("step", V=V, dur=dur)
+            self._step_fast = True
+            if not self.state.send("step", V=V, dur=dur):
+                self._end_step_rate()
 
     def on_friction(self, data: dict):
         """Ölçüm sonucu: göster; onaylanırsa T_f'yi parametrelere yaz ve telafiyi cihaza gönder."""
@@ -360,6 +372,8 @@ class LiveTab(QtWidgets.QWidget):
 
     def handle_message(self, msg):
         if isinstance(msg, P.Ack):
+            if msg.cmd == "step" and not msg.ok:
+                self._end_step_rate()
             if not msg.ok:
                 self.append_log(f"✗ {msg.cmd}: {msg.msg}")
             elif msg.cmd not in ("set_param",):
@@ -368,8 +382,8 @@ class LiveTab(QtWidgets.QWidget):
             if msg.name == "friction":
                 self.on_friction(msg.data)
                 return
-            if msg.name == "step":                 # basamak testi bitti: telemetri varsayılan hızına
-                self.state.send("set_param", telemetry_hz=DEFAULT_TELEMETRY_HZ)
+            if msg.name in ("step", "fault", "boot"):   # basamak testi bitti/kesildi: telemetri varsayılan hızına
+                self._end_step_rate()
             if msg.name == "recorder_error":
                 self.append_log(f"!!! Kayıt durduruldu: {msg.data.get('msg')}")
                 self.b_rec.setChecked(False)
@@ -474,6 +488,7 @@ class LiveTab(QtWidgets.QWidget):
         for w in (self.b_kick, self.kick_F, self.kick_dur, self.kick_at, self.b_pause, self.b_reset, self.th0):
             w.setEnabled(sim)
         self._stopped = False
+        self._step_fast = False                  # yeni bağlantı: cihaz kendi telemetri hızında
         self._set_paused(False)                  # yeni bağlantıda sanal cihaz duraklatılmamış başlar
         if not connected:
             if self.b_rec.isChecked():

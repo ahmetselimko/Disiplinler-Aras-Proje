@@ -288,7 +288,9 @@ class MockDevice:
             sup.mode, self._friction = Mode.FRICTION, FR.FrictionTest(self._s_hat[0])
             return P.encode_ack("friction")
         if cmd == "step":                     # firmware ile aynı sıra: alanlar, homed, mod, durum
-            V, dur = float(a.get("V", math.nan)), float(a.get("dur", math.nan))
+            # firmware is<float>() ister: metin, null, bool → NaN → aralık dışı
+            num = lambda v: float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else math.nan  # noqa: E731
+            V, dur = num(a.get("V")), num(a.get("dur"))
             err = ST.check_args(V, dur, self.p.u_max)
             if err:
                 return P.encode_ack("step", False, err)
