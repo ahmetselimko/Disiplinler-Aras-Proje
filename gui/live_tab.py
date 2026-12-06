@@ -210,6 +210,7 @@ class LiveTab(QtWidgets.QWidget):
         self._stopped = False      # son mod komutu DURDUR muydu (IDLE "Durduruldu" gösterilir)
         self._step_fast = False    # basamak testi için telemetri 500 Hz'e alındı mı
         self._step_rate_dirty = False   # test sırasında bağlantı koptu: yeniden bağlanınca 200 Hz gönderilir
+        self._step_deadline = 0.0       # bu andan sonra step olayı gelmediyse 200 Hz'e dönülür
         self.b_home.clicked.connect(lambda: self.send_mode_cmd("home"))
         self.b_gyro_mix.clicked.connect(self._send_gyro_mix)
         self.b_calib.clicked.connect(lambda: state.send("calib"))
@@ -264,7 +265,7 @@ class LiveTab(QtWidgets.QWidget):
         """Açık çevrim gerilim basamağı (sistem tanılama). Sonuç kayıttan çözümlenir; kayıt yoksa uyarılır."""
         V, dur = self.step_V.value(), self.step_dur.value() / 1000
         if self._step_fast:                     # test sürüyor: ikinci basış reddedilir, ret 200 Hz'e döndürmesin
-            self.append_log("Basamak testi zaten sürüyor.")
+            self.append_log("Basamak testi zaten sürüyor (takıldıysa DURDUR).")
             return
         if self.state.recorder is None:
             ans = QtWidgets.QMessageBox.question(
@@ -283,6 +284,9 @@ class LiveTab(QtWidgets.QWidget):
         # FAULT'ta ya da DURDUR'da 200 Hz'e döner (_end_step_rate)
         if self.state.send("set_param", telemetry_hz=ST_TELEMETRY_HZ):
             self._step_fast = True
+            # step olayı kaybolursa ya da cihaz teste hiç girmezse bayrak takılı kalmasın: testin en uzun süresi
+            # (iki yön × (dur + durma bekleme sınırı)) + pay sonra kendiliğinden 200 Hz'e dönülür (refresh)
+            self._step_deadline = time.monotonic() + 2 * (dur + ST.ST_SETTLE_TIMEOUT) + 2.0
             if not self.state.send("step", V=V, dur=dur):
                 self._end_step_rate()
 
@@ -400,6 +404,9 @@ class LiveTab(QtWidgets.QWidget):
 
     # ------------------------------------------------------------ güncelleme (60 FPS)
     def refresh(self, reader):
+        if self._step_fast and time.monotonic() > self._step_deadline:
+            self.append_log("Basamak testi sonucu gelmedi: telemetri 200 Hz'e döndürüldü.")
+            self._end_step_rate()
         self.refresh_summary(reader)
         if reader is None:
             return

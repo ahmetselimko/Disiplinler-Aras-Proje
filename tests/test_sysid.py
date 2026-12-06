@@ -349,5 +349,11 @@ def test_gui_step_button_sends_command(monkeypatch):
     tab._on_conn(False)
     tab._on_conn(True)
     assert len(sent) == 1 and tab.b_step.isEnabled()
+    # tur 3: step olayı kaybolursa zaman aşımında 200 Hz'e dönülür, düğme yeniden çalışır
+    tab.step_test()
+    sent.clear()
+    tab._step_deadline = 0.0
+    tab.refresh(None)
+    assert sent == [("set_param", {"telemetry_hz": 200})] and not tab._step_fast
     tab._on_conn(False)
     assert not tab.b_step.isEnabled() and app is not None             # bağlı değilken kapalı
