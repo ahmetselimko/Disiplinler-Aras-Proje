@@ -178,10 +178,10 @@ def _home_and_start(dev, hb_every=None):
 def test_ac5_rail_soft_limit_faults_and_cuts_motor(p):
     dev, out = _mock(p, x0=0.0)
     _home_and_start(dev)
-    dev.s[0] = dev.x_offset + p.rail_half - dev.sup.soft_margin / 2   # araba yazılımsal sınırın içine girdi
+    dev.s[0] = dev.x_offset + p.rail_half - SOFT_MARGIN / 2   # araba yazılımsal sınırın içine girdi
     dev.step()
     assert dev.sup.mode == Mode.FAULT
-    assert _faults(out)[-1] in ("rail", "limit")
+    assert _faults(out) == ["rail"]                      # yazılımsal sınır, uç sensörü değil
     assert dev._u_prev == 0.0
 
 
