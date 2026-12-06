@@ -99,10 +99,11 @@ Toplantı notları ve tahtadaki plana göre:
 * Varsayılanlar (eşikler #11, `rail_half`) değiştirilmedi; karar iki ekibin.
 
 ### Kabul kriterleri (06.12.2026)
-[`kabul_kriterleri.md`](kabul_kriterleri.md): 13 ölçülebilir kriter (AC-1 … AC-12, AC-2 iki kademeli), her biri eşik, gerekçe, doğrulama yöntemi ve durumla. Sim/sanal ESP32 ile doğrulananların testi `tests/test_kabul_kriterleri.py` (~15 s). Geçenler: dengede \|θ\| ≤ 2°, \|x\| ≤ 0.15 m, aşağıdan kalkış ≤ 6 s, 0.5 N dürtmeden 1 s'de toparlanma, ray payı, bağlantı kopunca ≤ 1 s'de FAULT, acil stop, m ve l ±%5, homing < 3 mm. **Geçmeyen hedef:** dengede \|x\| ≤ 5 cm (AC-2b, `xfail`): 3 N Coulomb sürtünmesi LQR'da telafi edilmediğinden araba ≈ 0.13 m'de kalıyor. AC-10…12 (zamanlama, sensör arızası, model doğrulama) donanım planı olarak tabloda.
+[`kabul_kriterleri.md`](kabul_kriterleri.md): 13 ölçülebilir kriter (AC-1 … AC-12, AC-2 iki kademeli), her biri eşik, gerekçe, doğrulama yöntemi ve durumla. Sim/sanal ESP32 ile doğrulananların testi `tests/test_kabul_kriterleri.py` (~20 s). Geçenler: dengede \|θ\| ≤ 2°, \|x\| ≤ 0.15 m, aşağıdan kalkış ≤ 6 s, 0.5 N dürtmeden 1 s'de toparlanma, ray payı, bağlantı kopunca ≤ 1 s'de FAULT, acil stop, m ve l ±%5, homing < 3 mm. **Geçmeyen hedef:** dengede \|x\| ≤ 5 cm (AC-2b, `xfail`): 3 N Coulomb sürtünmesi LQR'da telafi edilmediğinden araba ≈ 0.13 m'de kalıyor. AC-10…12 (zamanlama, sensör arızası, model doğrulama) donanım planı olarak tabloda.
 
 | Denetim turu | Bulgu | Sonuç |
 |---|---|---|
+| 1 (06.12.2026) | 2 önemli: izlenebilirlik testi §3 donanım tablosunu §1 sanıyordu (çoğu AC denetlenmiyordu, mutasyonla gösterildi); eşik denetimi ifadeyi belgenin herhangi bir yerinde arıyordu. 1 küçük: AC-9 ölçütü dolambaçlı. 4 belge: AC-11 (firmware IDLE'da sensör FAULT'u vermez, mıknatıs çalışırken denetlenmiyor), AC-3 "gürültü" iddiası, AC-8'de I sabit, süre | Hepsi düzeltildi: yalnız §1 ayrıştırılıyor, sütun sayısı/yöntem/ters yön (her `test_ac*` belgede) denetleniyor, eşikler kendi satırında aranıyor; 5 mutasyonun hepsi yakalanıyor |
 
 ## 4. Bağımsız kod incelemesi
 

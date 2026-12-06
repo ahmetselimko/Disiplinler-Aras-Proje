@@ -221,37 +221,67 @@ def test_ac9_homing_zero_error(p, x0):
     dev.feed(P.encode_command("home"))
     assert _steps(dev, 25, until=lambda: dev.homed or dev.sup.mode == Mode.FAULT)
     assert dev.homed and dev.sup.mode == Mode.IDLE
-    measured = dev.true_state[0] - dev.x_offset
-    assert abs(measured - dev.true_state[0]) < AC9_HOME_ERR_M
+    # sanal koordinatta ray ortası 0: doğru homing x_offset = 0 bırakır (test_uc_sensorleri ile aynı ölçüt).
+    # Sanal switch ideal (histerezis/titreşim yok); asıl değer donanımda ölçülür (§3).
+    assert abs(dev.x_offset) < AC9_HOME_ERR_M
 
 
 # ------------------------------------------------------------------ izlenebilirlik: belge ↔ test
 def _doc_rows():
+    """Yalnız §1 kriter tablosu (§3 donanım planı da `| AC-n |` ile başlar, karıştırılmaz).
+    Hücreler kaçışsız `|` ile bölünür (Markdown'daki kaçışlı |x| tek hücrede kalır)."""
+    text = DOC.read_text(encoding="utf-8")
+    start, end = text.index("## 1."), text.index("## 2.")
     rows = {}
-    for line in DOC.read_text(encoding="utf-8").splitlines():
+    for line in text[start:end].splitlines():
         m = re.match(r"\|\s*\*{0,2}(AC-\d+[ab]?)\*{0,2}\s*\|", line)
         if m:
-            rows[m.group(1)] = [c.strip() for c in line.strip().strip("|").split("|")]
+            assert m.group(1) not in rows, f"{m.group(1)} tabloda iki kez"
+            rows[m.group(1)] = [c.strip() for c in re.split(r"(?<!\\)\|",line.strip().strip("|"))]
     return rows
+
+
+DOC_COLS = 7   # AC | Ölçüt | Eşik | Gerekçe | Yöntem | Test | Durum
 
 
 def test_every_automated_criterion_has_a_test():
     rows = _doc_rows()
-    assert rows, "kabul_kriterleri.md'de AC tablosu bulunamadı"
-    names = set(globals())
+    assert {f"AC-{n}" for n in range(1, 13) if n != 2} | {"AC-2a", "AC-2b"} == set(rows)
+    names = {n for n in globals() if n.startswith("test_ac")}
+    cited = set()
     for ac, cells in rows.items():
-        test_cell = cells[-2]
-        if test_cell in ("—", "-", ""):
-            assert "Donanım" in cells[-3], f"{ac}: test yok ama yöntem donanım değil"
+        assert len(cells) == DOC_COLS, f"{ac}: {len(cells)} sütun"
+        method, test_cell = cells[4], cells[5]
+        found = re.findall(r"`(test_\w+)`", test_cell)
+        if not found:
+            assert test_cell == "—" and method == "Donanım", f"{ac}: test yok ama yöntem {method!r}"
             continue
-        for name in re.findall(r"`(test_\w+)`", test_cell):
+        assert "Simülasyon" in method or "Sanal ESP32" in method, f"{ac}: testli ama yöntem {method!r}"
+        prefix = "test_ac" + ac.split("-")[1]
+        for name in found:
             assert name in names, f"{ac}: {name} bu dosyada yok"
-            assert name.startswith("test_ac" + ac.split("-")[1].rstrip("ab")), f"{ac}: {name} adı kimlikle uyuşmuyor"
+            assert name.startswith(prefix + "_"), f"{ac}: {name} adı kimlikle uyuşmuyor"
+            cited.add(name)
+    assert names == cited, f"belgede geçmeyen testler: {sorted(names - cited)}"
 
 
 def test_doc_thresholds_match_tests():
-    text = DOC.read_text(encoding="utf-8")
-    for needle in (f"≤ {AC1_TH_DEG:g}°", f"≤ {AC2A_X_M:g} m", f"≤ {AC2B_X_M * 100:g} cm", f"≤ {AC3_CATCH_S:g} s",
-                   f"{AC4_F_N:g} N × {AC4_DUR_S * 1000:g} ms", f"{AC4_RECOVER_S:g} s içinde",
-                   f"≤ {AC6_TIMEOUT_S:g} s (+ {AC6_TOL_S * 1000:g} ms", f"±%{AC8_DEV[1] * 100:g}", f"< {AC9_HOME_ERR_M * 1000:g} mm"):
-        assert needle in text, f"belgede yok: {needle!r}"
+    """Her eşik kendi AC satırının Eşik sütununda aranır (belgenin başka yerindeki aynı ifade sayılmaz)."""
+    rows = _doc_rows()
+    need = {
+        "AC-1": [f"≤ {AC1_TH_DEG:g}°", f"{AC1_T:g} s koşunun son {AC1_WINDOW:g} s"],
+        "AC-2a": [f"≤ {AC2A_X_M:g} m"],
+        "AC-2b": [f"≤ {AC2B_X_M * 100:g} cm"],
+        "AC-3": [f"≤ {AC3_CATCH_S:g} s", f"{AC3_T:g} s"],
+        "AC-4": [f"{AC4_F_N:g} N × {AC4_DUR_S * 1000:g} ms", f"t = {AC4_AT_S:g} s",
+                 f"{AC4_RECOVER_S:g} s içinde ±{AC1_TH_DEG:g}°"],
+        "AC-6": [f"≤ {AC6_TIMEOUT_S:g} s (+ {AC6_TOL_S * 1000:g} ms"],
+        "AC-8": [f"±%{AC8_DEV[1] * 100:g}", f"{AC8_T:g} s"],
+        "AC-9": [f"< {AC9_HOME_ERR_M * 1000:g} mm"],
+    }
+    assert AC8_DEV == (-AC8_DEV[1], AC8_DEV[1])
+    for ac, needles in need.items():
+        cells = rows[ac]
+        where = cells[1] + " " + cells[2]          # Ölçüt + Eşik
+        for needle in needles:
+            assert needle in where, f"{ac} satırında yok: {needle!r}"
