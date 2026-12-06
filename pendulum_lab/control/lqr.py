@@ -59,3 +59,36 @@ def design_lqr(p, Q, R, Ts: float | None = None):
     if Ts is None:
         return lqr(A, B, Q, R)
     return dlqr(*c2d(A, B, Ts), Q, R)
+
+
+# Varsayılan integral ağırlığı (Tasarım sekmesi): sürtünmeli simülasyonda limit çevrimi ±0.115 m → ~±0.03 m
+LQI_QI = 100.0
+
+
+def lqi_augment(Ad, Bd, Ts: float):
+    """Ayrık integral genişletmesi: z[k+1] = z[k] + Ts·(x[k] − x_ref)  (ileri Euler; firmware ile aynı sıra)."""
+    Ad, Bd = np.asarray(Ad, float), np.asarray(Bd, float)
+    n, m = Bd.shape
+    Aa = np.zeros((n + 1, n + 1))
+    Aa[:n, :n] = Ad
+    Aa[n, 0], Aa[n, n] = Ts, 1.0
+    Ba = np.vstack([Bd, np.zeros((1, m))])
+    return Aa, Ba
+
+
+def design_lqi(p, Q, R, q_i: float, Ts: float):
+    """Ayrık LQI (yalnız ayrık: integratör kontrol döngüsünün Ts'iyle çalışır).
+
+    Kanun: u = −(K·[x − x_ref, ẋ, θ, θ̇] + Ki·z),  z = Σ Ts·(x − x_ref).
+    Q 4 elemanlı (LQR ile aynı), q_i integral durumunun ağırlığı (> 0). (K[1×4], Ki, P, öz) döndürür.
+    """
+    from ..model.linearize import linearize
+    if not (q_i > 0 and np.isfinite(q_i)):
+        raise ValueError("q_i pozitif ve sonlu olmalı")
+    A, B = linearize(p)
+    Aa, Ba = lqi_augment(*c2d(A, B, Ts), Ts)
+    Q4, _ = _as_matrices(Q, R, 4, B.shape[1])
+    Qa = np.zeros((5, 5))
+    Qa[:4, :4], Qa[4, 4] = Q4, q_i
+    Ka, P, ev = dlqr(Aa, Ba, Qa, R)
+    return Ka[:, :4], float(Ka[0, 4]), P, ev

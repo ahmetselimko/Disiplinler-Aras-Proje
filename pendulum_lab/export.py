@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .control.supervisor import CATCH_DEG, CATCH_DTH, CATCH_DX, CATCH_X, RELEASE_DEG
+from .control.supervisor import CATCH_DEG, CATCH_DTH, CATCH_DX, CATCH_X, LQI_ULIM, RELEASE_DEG
 from .control.swingup import EnergySwingUp
 from .filters import design_kalman
 
@@ -32,7 +32,7 @@ def _c_mat(M) -> list[str]:
 
 def gains_header(p, K, Ts: float, Q=None, R=None, swingup=None, catch_deg: float = CATCH_DEG,
                  release_deg: float = RELEASE_DEG, catch_dth: float = CATCH_DTH, catch_x: float = CATCH_X,
-                 catch_dx: float = CATCH_DX) -> str:
+                 catch_dx: float = CATCH_DX, Ki: float = 0.0, lqi_ulim: float = LQI_ULIM) -> str:
     K = np.asarray(K, dtype=float).ravel()
     period_ms = Ts * 1000
     if abs(period_ms - round(period_ms)) > 1e-9 or not 1 <= round(period_ms) <= 20:
@@ -58,6 +58,10 @@ def gains_header(p, K, Ts: float, Q=None, R=None, swingup=None, catch_deg: float
         f"#define CTRL_RATE_HZ       {round(1 / Ts)}",
         "// u = -(K0*(x - x_ref) + K1*dx + K2*th + K3*dth)",
         "static const float LQR_K[4] = {" + ", ".join(f"{k:.6f}f" for k in K) + "};",
+        # LQI satırları yalnız Ki ≠ 0 iken: kapalıyken gains.h eskisiyle birebir (firmware varsayılanı Ki = 0)
+        *([f"// LQI: u -= Ki*z, z = sum(Ts*(x - x_ref)), |Ki*z| <= LQI_ULIM; BALANCE'a giriste z = 0",
+           f"#define LQR_KI_INIT        {Ki:.6f}f",
+           f"#define LQI_ULIM           {lqi_ulim:.4f}f   // integral katkısı sınırı [V]"] if Ki != 0.0 else []),
         f"#define CATCH_RAD          {math.radians(catch_deg):.6f}f",
         f"#define RELEASE_RAD        {math.radians(release_deg):.6f}f",
         f"#define CATCH_DTH          {catch_dth:.4f}f   // LQR'a girişte |θ̇| sınırı [rad/s]",

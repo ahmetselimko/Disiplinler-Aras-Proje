@@ -218,6 +218,8 @@ class TelemetryReader:
                         fields = request[1]
                         if msg.cmd in ("set_param", "set_gain"):
                             self.applied_settings = {**self.applied_settings, **fields}
+                            if msg.cmd == "set_gain" and "Ki" not in fields:
+                                self.applied_settings.pop("Ki", None)   # Ki'siz set_gain = LQR (cihaz Ki'yi 0 yapar)
                         if msg.cmd == "set_param" and "u_max" in fields:
                             self.trials.set_u_max(float(fields["u_max"]))
                         elif msg.cmd == "pause":

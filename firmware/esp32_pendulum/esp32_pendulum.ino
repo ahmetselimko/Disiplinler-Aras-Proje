@@ -43,6 +43,15 @@
 #ifndef CATCH_DX
 #define CATCH_DX 2.0f      // LQR'a girişte |ẋ| sınırı [m/s]
 #endif
+// LQI (araba konumuna integral etki, isteğe bağlı): gains.h yalnız LQI açıkken dışa aktarıldıysa tanımlar.
+// Ki = 0 → saf LQR (eski davranış). Ki ve sınır çalışırken set_gain "Ki" / set_param lqi_ulim ile değişir.
+#ifndef LQR_KI_INIT
+#define LQR_KI_INIT 0.0f
+#endif
+#ifndef LQI_ULIM
+#define LQI_ULIM 3.0f      // |Ki·z| sınırı [V] (supervisor.LQI_ULIM)
+#endif
+static const float KI_LIMIT = 1e4f;                   // protocol.py::KI_LIMIT
 #ifndef SU_E_RATIO
 #define SU_E_RATIO 1.05f   // swing-up hedef enerji oranı (1 = dik konum; swingup.EnergySwingUp varsayılanı)
 #endif
@@ -205,6 +214,7 @@ static const ParamLimit PARAM_LIMITS[] = {
   {"telemetry_hz", 1.0f, 500.0f},
   {"fc_volt", 0.0f, 6.0f},
   {"gyro_mix", 0.0f, 1.0f},
+  {"lqi_ulim", 0.0f, 24.0f},
 };
 
 // ============================================================ MODLAR (Python Mode ile aynı adlar)
@@ -223,6 +233,7 @@ struct Shared {
   float catch_dth, catch_x, catch_dx;                // LQR'a giriş sınırları: |θ̇| [rad/s], |x| [m], |ẋ| [m/s]
   float su_kE, su_amax, su_kx, su_kv, su_akick, su_eratio; bool swingup_on;
   float fc_volt;                                     // sürtünme telafisi [V] (set_param fc_volt)
+  float Ki, lqi_ulim;                                // LQI integral kazancı (set_gain "Ki"; 0 = LQR) ve |Ki·z| sınırı [V]
   bool req_start, req_stop, req_estop, req_home, req_calib, req_friction;
   uint32_t last_rx_ms;                               // son komut satırının geldiği an (bağlantı bekçisi)
   // olaylar (kontrol üretir, iletişim gönderir)
@@ -522,6 +533,7 @@ void ctrlTask(void *) {
   bool home_r0 = false;                                // homing başlarken sağ switch basılı mıydı
   float home_rel = NAN;                                // faz 3 (END_SENSORS 2): sol optiğin bırakıldığı enkoder konumu
   float home_sat = 0;                                  // homing'de gerilimin doyumda kaldığı süre [s]
+  float lqi_z = 0, lqi_ki_prev = LQR_KI_INIT;          // LQI integratörü z = Σ dt·(x − x_ref) ve son Ki
   FrictionTest fr;
   bool limL_prev = false, limR_prev = false, hardL_prev = false, hardR_prev = false;
   // uç sensörü parazit filtresi: hem etkinleşme hem bırakma LIM_DEBOUNCE art arda okuma ister (DebouncedInput)
@@ -735,16 +747,29 @@ void ctrlTask(void *) {
       else if (limL || limR)                         mode = raiseFault(mode, "limit");
       else if (fabsf(x) > RAIL_HALF_M - SOFT_MARGIN) mode = raiseFault(mode, "rail");
       else {
+        const Mode prev_mode = mode;
         if (mode == BALANCE && ath > p.release_rad) mode = p.swingup_on ? SWING_UP : WAIT;
         else if (mode != BALANCE && ath < p.catch_rad && fabsf(dth) < p.catch_dth
                  && fabsf(x) < p.catch_x && fabsf(dx) < p.catch_dx) mode = BALANCE;   // Supervisor.can_catch
         else if (mode != BALANCE) mode = p.swingup_on ? SWING_UP : WAIT;      // swing-up açık/kapalı hemen uygulanır
-        if (mode == BALANCE)
+        if (mode == BALANCE) {
           u = -(p.K[0] * (x - p.x_ref) + p.K[1] * dx + p.K[2] * th + p.K[3] * dth);
+          if (p.Ki != 0.0f) {                          // LQI — Supervisor.lqi_input ile birebir
+            if (prev_mode != BALANCE || p.Ki != lqi_ki_prev) lqi_z = 0;   // girişte / Ki değişince sıfır
+            u -= p.Ki * lqi_z;
+            const float dz = dt * (x - p.x_ref);
+            // anti-windup: doyumdayken integral doyumu derinleştirecekse z donar; ayrıca |Ki·z| ≤ lqi_ulim
+            if (!(fabsf(u) >= p.u_max && -p.Ki * dz * u > 0)) {
+              const float zmax = p.lqi_ulim / fabsf(p.Ki);
+              lqi_z = clampf(lqi_z + dz, -zmax, zmax);
+            }
+          }
+        }
         else if (mode == SWING_UP)
           u = accelToVolt(dx, th, dth, swingUpAccel(p, x, dx, th, dth), true);
       }
     }
+    lqi_ki_prev = p.Ki;
     if (mode == IDLE || mode == FAULT) u = 0;
     u = clampf(u, -p.u_max, p.u_max);
     // sürücü yalnız hareket modlarında etkin; IDLE'da araba elle itilebilir (işaret kontrolü için)
@@ -824,6 +849,7 @@ static void handleSetParam(JsonObject d) {
   if (d["u_max"].is<float>()) S.u_max   = d["u_max"].as<float>();
   if (d["fc_volt"].is<float>()) S.fc_volt = d["fc_volt"].as<float>();
   if (d["gyro_mix"].is<float>()) S.gyro_mix = d["gyro_mix"].as<float>();   // USE_MPU6050 0'da etkisiz
+  if (d["lqi_ulim"].is<float>()) S.lqi_ulim = d["lqi_ulim"].as<float>();
   portEXIT_CRITICAL(&mux);
   if (d["telemetry_hz"].is<float>()) telemetry_hz = (int)d["telemetry_hz"].as<float>();
   sendAck("set_param", true);
@@ -848,7 +874,7 @@ static void handleCommand(const char *line) {
   if (!strcmp(cmd, "ping")) {
     char extra[144];                                   // angle_ok: açılıştaki calib olayını kaçıran PC de görsün
     // açılış kalibrasyonu (~1.1 s, MPU6050 ile ~1.4 s) bitmeden angle_ok gönderilmez (yanlış "başarısız" uyarısı olmasın)
-    snprintf(extra, sizeof extra, ",\"Ts\":%.4f,\"fw\":\"%s\",\"theta\":\"sol\",\"homed\":%s%s", CTRL_PERIOD_MS / 1000.0f,
+    snprintf(extra, sizeof extra, ",\"Ts\":%.4f,\"fw\":\"%s\",\"theta\":\"sol\",\"lqi\":1,\"homed\":%s%s", CTRL_PERIOD_MS / 1000.0f,
              FW_NAME, s.homed ? "true" : "false",
              !s.calib_done ? "" : s.angle_ok ? ",\"angle_ok\":true" : ",\"angle_ok\":false");
 #if USE_MPU6050
@@ -865,7 +891,11 @@ static void handleCommand(const char *line) {
     if (K.size() != 4) { sendAck("set_gain", false, "K 4 eleman olmalı"); return; }
     float k[4];
     for (int i = 0; i < 4; i++) { k[i] = K[i].as<float>(); if (!isfinite(k[i])) { sendAck("set_gain", false, "sonlu değil"); return; } }
-    portENTER_CRITICAL(&mux); memcpy(S.K, k, sizeof k); portEXIT_CRITICAL(&mux);
+    // isteğe bağlı LQI kazancı; yoksa 0 (saf LQR) — eski PC yazılımı Ki göndermez
+    if (!d["Ki"].isNull() && !d["Ki"].is<float>()) { sendAck("set_gain", false, "Ki sayı değil"); return; }
+    const float ki = d["Ki"].is<float>() ? d["Ki"].as<float>() : 0.0f;
+    if (!isfinite(ki) || fabsf(ki) > KI_LIMIT) { sendAck("set_gain", false, "Ki sonlu değil ya da sınır dışı"); return; }
+    portENTER_CRITICAL(&mux); memcpy(S.K, k, sizeof k); S.Ki = ki; portEXIT_CRITICAL(&mux);
     sendAck("set_gain", true); return;
   }
   if (!strcmp(cmd, "set_param")) { handleSetParam(d.as<JsonObject>()); return; }
@@ -1004,10 +1034,11 @@ void setup() {
   S.su_kE = SU_K_E; S.su_amax = SU_A_MAX; S.su_kx = SU_K_X; S.su_kv = SU_K_V; S.su_akick = SU_A_KICK;
   S.su_eratio = SU_E_RATIO; S.catch_dth = CATCH_DTH; S.catch_x = CATCH_X; S.catch_dx = CATCH_DX;
   S.fc_volt = P_FC / MOTOR_ALPHA;                     // gains.h'deki telafi, gerilim olarak
+  S.Ki = LQR_KI_INIT; S.lqi_ulim = LQI_ULIM;
   S.mode = IDLE;
 
   Serial.print("\n");   // ROM'un 115200 baud açılış mesajı 921600'de çöp görünür: boot satırına yapışmasın
-  Serial.printf("{\"evt\":\"boot\",\"fw\":\"%s\",\"theta\":\"sol\",\"Ts\":%.4f}\n", FW_NAME, CTRL_PERIOD_MS / 1000.0f);
+  Serial.printf("{\"evt\":\"boot\",\"fw\":\"%s\",\"theta\":\"sol\",\"Ts\":%.4f,\"lqi\":1}\n", FW_NAME, CTRL_PERIOD_MS / 1000.0f);
   xTaskCreatePinnedToCore(ctrlTask, "ctrl", 4096, nullptr, configMAX_PRIORITIES - 1, nullptr, 1);
   xTaskCreatePinnedToCore(commTask, "comm", 6144, nullptr, 2, nullptr, 0);
 }

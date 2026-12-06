@@ -79,7 +79,10 @@ SET_PARAM_LIMITS = {
     "telemetry_hz": (1, 500),
     "gyro_mix": (0.0, 1.0),      # MPU6050 karışımı γ: θ̇ = γ·ω_gyro + (1 − γ)·θ̇_türev (türev bölgesinde; #50 Aşama 5)
     "fc_volt": (0.0, 6.0),       # sürtünme telafisi, gerilim olarak [V] (sürtünme ölçümünün sonucu)
+    "lqi_ulim": (0.0, 24.0),     # LQI integral katkısı sınırı |Ki·z| [V] (yalnız "lqi":1 bildiren cihaz)
 }
+# set_gain'in isteğe bağlı integral kazancı Ki (LQI). Yoksa 0 = saf LQR. Sınır firmware'de de aynı.
+KI_LIMIT = 1e4
 
 
 def validate_params(fields: dict) -> None:
@@ -166,7 +169,14 @@ def encode_command(cmd: str, **fields) -> bytes:
         K = [float(k) for k in fields.get("K", [])]
         if len(K) != 4 or not all(math.isfinite(k) for k in K):
             raise ProtocolError("K 4 elemanlı ve sonlu olmalı")
-        fields = {"K": K}
+        Ki = fields.get("Ki")
+        if Ki is None:
+            fields = {"K": K}           # Ki'siz mesaj eskisiyle birebir aynı (LQI'siz cihazlar da anlar)
+        else:
+            Ki = float(Ki)
+            if not (math.isfinite(Ki) and abs(Ki) <= KI_LIMIT):
+                raise ProtocolError(f"Ki sonlu ve |Ki| ≤ {KI_LIMIT:g} olmalı")
+            fields = {"K": K, "Ki": Ki}
     elif cmd == "set_param":
         validate_params(fields)
     return _dump({"cmd": cmd, **fields})

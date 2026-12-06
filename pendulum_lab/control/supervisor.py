@@ -34,6 +34,9 @@ RELEASE_DEG = 30.0
 CATCH_DTH = 5.0           # LQR'a girişte açısal hız sınırı [rad/s]
 CATCH_X = 0.40            # LQR'a girişte araba konum sınırı |x| [m]
 CATCH_DX = 2.0            # LQR'a girişte araba hız sınırı |ẋ| [m/s]
+# LQI (isteğe bağlı, Ki = 0 iken kapalı): integral katkısının sınırı |Ki·z| [V]. Coulomb sürtünmesini yenen
+# gerilimin (~1.3 V, config/params.json) iki katından fazla; u_max'ın dörtte biri.
+LQI_ULIM = 3.0
 
 
 class Mode(str, Enum):
@@ -54,7 +57,8 @@ class Supervisor:
     def __init__(self, p: PendulumParams, K, swingup: EnergySwingUp | None = None,
                  catch_deg: float = CATCH_DEG, release_deg: float = RELEASE_DEG, catch_dth: float = CATCH_DTH,
                  soft_margin: float = 0.03, swingup_enabled: bool = True,
-                 catch_x: float = CATCH_X, catch_dx: float = CATCH_DX):
+                 catch_x: float = CATCH_X, catch_dx: float = CATCH_DX, Ki: float = 0.0,
+                 lqi_ulim: float = LQI_ULIM, Ts: float = 0.002):
         self.p = p
         self.K = np.asarray(K, dtype=float).reshape(-1)
         self.swingup = swingup or EnergySwingUp()
@@ -67,6 +71,11 @@ class Supervisor:
         self.swingup_enabled = swingup_enabled
         self.x_ref = 0.0
         self.mode = Mode.IDLE
+        # LQI: u = −(K·e + Ki·z), z = Σ Ts·(x − x_ref). Ki = 0 → saf LQR (eski davranış, birebir).
+        self.Ki = float(Ki)
+        self.lqi_ulim = float(lqi_ulim)
+        self.Ts = float(Ts)
+        self.z = 0.0
 
     # --- komutlar ---
     def start(self) -> tuple[bool, str]:
@@ -89,11 +98,16 @@ class Supervisor:
     def stop(self):
         self.mode = Mode.IDLE
 
-    def set_gain(self, K):
+    def set_gain(self, K, Ki: float = 0.0):
+        """Ki verilmezse 0 (LQR). Ki değişirse integratör sıfırlanır (eski z yeni Ki ile sıçrama yapmasın)."""
         K = np.asarray(K, dtype=float).reshape(-1)
-        if K.size != 4 or not np.all(np.isfinite(K)):
+        Ki = float(Ki)
+        if K.size != 4 or not np.all(np.isfinite(K)) or not math.isfinite(Ki):
             raise ValueError("K 4 elemanlı ve sonlu olmalı")
         self.K = K
+        if Ki != self.Ki:
+            self.z = 0.0
+        self.Ki = Ki
 
     # --- döngü ---
     def can_catch(self, s) -> bool:
@@ -107,6 +121,19 @@ class Supervisor:
         k = self.K
         return -(k[0] * e0 + k[1] * s[1] + k[2] * e2 + k[3] * s[3])
 
+    def lqi_input(self, s, u_lqr: float) -> float:
+        """Integral katkısını ekler ve z'yi bir adım ilerletir (firmware ile aynı sıra ve kurallar).
+
+        Anti-windup: (1) u doyumdayken integral doyumu derinleştirecekse z donar (koşullu integral);
+        (2) |Ki·z| ≤ lqi_ulim; (3) z, BALANCE'a her girişte ve Ki değişince sıfırlanır (update / set_gain).
+        """
+        u = u_lqr - self.Ki * self.z
+        dz = self.Ts * (s[0] - self.x_ref)
+        if not (abs(u) >= self.p.u_max and -self.Ki * dz * u > 0):
+            zmax = self.lqi_ulim / abs(self.Ki)
+            self.z = max(-zmax, min(zmax, self.z + dz))
+        return u
+
     def update(self, s) -> tuple[float, Mode]:
         """Bir kontrol adımı. s = [x, dx, th, dth] (ölçülen/kestirilen). (u, mod) döndürür."""
         p = self.p
@@ -117,6 +144,7 @@ class Supervisor:
             return 0.0, self.mode
 
         th = abs(wrap_angle(s[2]))
+        prev = self.mode
         if self.mode == Mode.BALANCE and th > self.release:
             self.mode = Mode.SWING_UP if self.swingup_enabled else Mode.WAIT
         elif self.mode in (Mode.SWING_UP, Mode.WAIT) and self.can_catch(s):
@@ -127,6 +155,10 @@ class Supervisor:
 
         if self.mode == Mode.BALANCE:
             u = self.lqr_input(s)
+            if self.Ki != 0.0:
+                if prev != Mode.BALANCE:
+                    self.z = 0.0          # SWING_UP/WAIT → BALANCE: önceki denemeden birikim taşınmasın
+                u = self.lqi_input(s, u)
         elif self.mode == Mode.SWING_UP:
             u = accel_to_input(p, s, self.swingup.accel(p, s))
         else:
