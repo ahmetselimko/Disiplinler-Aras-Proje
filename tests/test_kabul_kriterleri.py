@@ -5,6 +5,7 @@ varsayılanları (Q, R, Ts, yakalama/bırakma, E_ratio) ve config/params.json; s
 kuantalaması, dik bölgede Kalman (firmware gibi). Her uzun koşu modül başına bir kez yapılır (~30 s).
 """
 import copy
+import inspect
 import math
 import re
 from pathlib import Path
@@ -43,6 +44,7 @@ AC6_TOL_S = 0.01            # algılama payı: satır sonraki adımda sayılır,
 AC8_DEV = (-0.05, 0.05)     # m ve l birlikte
 AC8_T = 15.0
 AC9_HOME_ERR_M = 0.003
+SOFT_MARGIN = inspect.signature(Supervisor).parameters["soft_margin"].default   # yazılımsal ray payı
 
 
 @pytest.fixture(scope="module")
@@ -269,13 +271,15 @@ def test_doc_thresholds_match_tests():
     """Her eşik kendi AC satırının Eşik sütununda aranır (belgenin başka yerindeki aynı ifade sayılmaz)."""
     rows = _doc_rows()
     need = {
-        "AC-1": [f"≤ {AC1_TH_DEG:g}°", f"{AC1_T:g} s koşunun son {AC1_WINDOW:g} s"],
+        "AC-1": [f"≤ {AC1_TH_DEG:g}°", f"{AC1_T:g} s koşunun son {AC1_WINDOW:g} s", "mod hep BALANCE, FAULT yok"],
         "AC-2a": [f"≤ {AC2A_X_M:g} m"],
         "AC-2b": [f"≤ {AC2B_X_M * 100:g} cm"],
         "AC-3": [f"≤ {AC3_CATCH_S:g} s", f"{AC3_T:g} s"],
         "AC-4": [f"{AC4_F_N:g} N × {AC4_DUR_S * 1000:g} ms", f"t = {AC4_AT_S:g} s",
-                 f"{AC4_RECOVER_S:g} s içinde ±{AC1_TH_DEG:g}°"],
-        "AC-6": [f"≤ {AC6_TIMEOUT_S:g} s (+ {AC6_TOL_S * 1000:g} ms"],
+                 f"{AC4_RECOVER_S:g} s içinde ±{AC1_TH_DEG:g}°", "swing-up'a düşmez, FAULT yok"],
+        "AC-5": [f"ray − {SOFT_MARGIN:g} m", "aynı adımda FAULT ve u = 0"],
+        "AC-7": ["FAULT `estop`, u = 0", "BAŞLAT reddedilir"],
+        "AC-6": [f"≤ {AC6_TIMEOUT_S:g} s (+ {AC6_TOL_S * 1000:g} ms", "FAULT `link`, u = 0"],
         "AC-8": [f"±%{AC8_DEV[1] * 100:g}", f"{AC8_T:g} s"],
         "AC-9": [f"< {AC9_HOME_ERR_M * 1000:g} mm"],
     }
@@ -285,3 +289,15 @@ def test_doc_thresholds_match_tests():
         where = cells[1] + " " + cells[2]          # Ölçüt + Eşik
         for needle in needles:
             assert needle in where, f"{ac} satırında yok: {needle!r}"
+
+
+def test_doc_conditions_match_code(p):
+    """Belgenin "Koşullar" paragrafındaki ayarlar kodun varsayılanlarıyla aynı."""
+    from pendulum_lab.comm.mock_device import DEFAULT_Q, DEFAULT_R
+    assert tuple(DEFAULT_Q) == Q and DEFAULT_R == R
+    assert Supervisor(p, np.zeros(4)).soft_margin == SOFT_MARGIN
+    head = DOC.read_text(encoding="utf-8").split("## 1.")[0]
+    for needle in ("Q = diag(" + ", ".join(f"{q:g}" for q in Q) + ")", f"R = {R:g}", f"Ts = {TS * 1000:g} ms",
+                   f"yakalama {CATCH_DEG:g}° / bırakma {RELEASE_DEG:g}°", f"E_ratio {EnergySwingUp().E_ratio:g}",
+                   f"ray ±{p.rail_half:.2f} m", f"ray payı {SOFT_MARGIN:g} m"):
+        assert needle in head, f"Koşullar'da yok: {needle!r}"

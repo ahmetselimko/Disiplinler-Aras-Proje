@@ -104,6 +104,7 @@ Toplantı notları ve tahtadaki plana göre:
 | Denetim turu | Bulgu | Sonuç |
 |---|---|---|
 | 1 (06.12.2026) | 2 önemli: izlenebilirlik testi §3 donanım tablosunu §1 sanıyordu (çoğu AC denetlenmiyordu, mutasyonla gösterildi); eşik denetimi ifadeyi belgenin herhangi bir yerinde arıyordu. 1 küçük: AC-9 ölçütü dolambaçlı. 4 belge: AC-11 (firmware IDLE'da sensör FAULT'u vermez, mıknatıs çalışırken denetlenmiyor), AC-3 "gürültü" iddiası, AC-8'de I sabit, süre | Hepsi düzeltildi: yalnız §1 ayrıştırılıyor, sütun sayısı/yöntem/ters yön (her `test_ac*` belgede) denetleniyor, eşikler kendi satırında aranıyor; 5 mutasyonun hepsi yakalanıyor |
+| 2 (06.12.2026) | 1. tur düzeltmeleri 25 mutasyonla doğrulandı, ölçülen sayılar yeniden üretildi. 2 küçük: AC-5/AC-7 ve "FAULT yok", "u = 0" ifadeleri eşik denetiminde yoktu; "Koşullar" paragrafı (Q, R, Ts, 15°/30°, E_ratio, ray, pay) koda bağlı değildi | Eklendi: AC-1/4/5/6/7 ifadeleri satırında, `test_doc_conditions_match_code` kod varsayılanlarıyla karşılaştırıyor |
 
 ## 4. Bağımsız kod incelemesi
 
