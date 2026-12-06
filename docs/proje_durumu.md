@@ -380,3 +380,12 @@ Aşağıdaki işler gerçek ölçüleri ya da mekanizmayı beklemeden, yer tutuc
 | 5 N × 50 ms araba dürtmesi sonrası en büyük \|x\| | 0.143 m | 0.041 m |
 
 q_i büyüdükçe genlik azalır ama aşma artar; q_i = 500 → ±0.024 m; çok büyük değerlerde (Q_x = 1000, q_i = 5000) sistem bozulur. Yalnız Q_x'i büyütmek de benzer kazanç verir (Q_x = 1000 → ±0.013 m, daha sert K). Gerçek yapışma (stiction) modeldekinden serttir: gerçek kartta avlanma salınımı olabilir, küçük q_i ile başlanmalı. Testler: `tests/test_lqi.py`.
+
+**Bağımsız denetim turları (Sonnet alt ajan):**
+
+| Tur | Bulgu | Durum |
+|---|---|---|
+| 1 | Sanal ESP32: dev tamsayı Ki'de `OverflowError` (firmware `ok:false` döner) | Düzeltildi (önce sınır, sonra isfinite) |
+| 1 | Analiz → basamak yanıtı ve "cihazdaki K farklı" uyarısı Ki'yi hesaba katmıyor (yanıltıcı, kararsız değil) | Açık — sonraki tur |
+| 1 | Aynı tikte 5→7→5 Ki değişiminde firmware z'yi korur, mock sıfırlar; hata mesajı önceliği farkı; LQI'li gains.h'de açılış Ki'si kayıtta görünmez | Not (pratikte erişilmez / yalnız metin) |
+| 1 | Sıra, doyum koşulu, kıstırma, sıfırlamalar, işaret, varsayılan-kapalı, CI ifadesi, belgeler | Doğru bulundu |

@@ -227,7 +227,7 @@ class MockDevice:
             Ki = a.get("Ki")            # firmware gibi: Ki yoksa (ya da null) 0 = saf LQR
             Ki = 0.0 if Ki is None else Ki
             ok = (isinstance(Ki, (int, float)) and not isinstance(Ki, bool)
-                  and math.isfinite(Ki) and abs(Ki) <= P.KI_LIMIT)
+                  and abs(Ki) <= P.KI_LIMIT and math.isfinite(Ki))   # önce sınır: dev tamsayıda OverflowError yok
             if not ok:
                 return P.encode_ack("set_gain", False, "Ki sonlu değil ya da sınır dışı")
             sup.set_gain(a.get("K", []), Ki)
