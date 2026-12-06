@@ -333,3 +333,15 @@ def test_design_tab_lqi_toggle():
     assert tab.calculate()
     assert st.Ki == 0.0 and np.allclose(st.K, K_lqr)
     assert app is not None
+
+
+def test_step_response_with_ki(p, gains):
+    """Basamak yanıtı LQI'de Ki'yi kullanır: kalıcı hata yine 0'a gider; Ki = 0 iken eski hesapla aynı."""
+    from pendulum_lab.analysis.linear import StateSpace
+    K0, K1, Ki, _ = gains
+    ss = StateSpace.from_params(p)
+    t, y0 = ss.closed_loop_step_discrete(K0, TS, 8.0, 0.1)
+    _, y0b = ss.closed_loop_step_discrete(K0, TS, 8.0, 0.1, Ki=0.0)
+    np.testing.assert_array_equal(y0, y0b)
+    _, y1 = ss.closed_loop_step_discrete(K1, TS, 8.0, 0.1, Ki=Ki)
+    assert abs(y1[-1, 0] - 0.1) < 1e-3 and np.all(np.isfinite(y1))

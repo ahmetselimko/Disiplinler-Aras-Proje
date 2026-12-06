@@ -386,6 +386,6 @@ q_i büyüdükçe genlik azalır ama aşma artar; q_i = 500 → ±0.024 m; çok 
 | Tur | Bulgu | Durum |
 |---|---|---|
 | 1 | Sanal ESP32: dev tamsayı Ki'de `OverflowError` (firmware `ok:false` döner) | Düzeltildi (önce sınır, sonra isfinite) |
-| 1 | Analiz → basamak yanıtı ve "cihazdaki K farklı" uyarısı Ki'yi hesaba katmıyor (yanıltıcı, kararsız değil) | Açık — sonraki tur |
+| 1 | Analiz → basamak yanıtı ve "cihazdaki K farklı" uyarısı Ki'yi hesaba katmıyor (yanıltıcı, kararsız değil) | Düzeltildi (tur 1 sonrası: basamak yanıtı Ki'li, durum çubuğu Ki'yi de karşılaştırır) |
 | 1 | Aynı tikte 5→7→5 Ki değişiminde firmware z'yi korur, mock sıfırlar; hata mesajı önceliği farkı; LQI'li gains.h'de açılış Ki'si kayıtta görünmez | Not (pratikte erişilmez / yalnız metin) |
 | 1 | Sıra, doyum koşulu, kıstırma, sıfırlamalar, işaret, varsayılan-kapalı, CI ifadesi, belgeler | Doğru bulundu |

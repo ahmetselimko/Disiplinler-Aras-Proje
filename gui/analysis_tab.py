@@ -378,7 +378,8 @@ class StepPage(QtWidgets.QWidget):
 
     def compute(self):
         st = self.state
-        t, y = StateSpace.from_params(st.p).closed_loop_step_discrete(st.K, st.Ts, self.T.value(), self.amp.value())
+        t, y = StateSpace.from_params(st.p).closed_loop_step_discrete(st.K, st.Ts, self.T.value(), self.amp.value(),
+                                                                        Ki=st.Ki)   # LQI kapalıyken 0
         self.cx.setData(t, y[:, 0])
         self.cth.setData(t, np.degrees(y[:, 1]))
         i = step_info(t, y[:, 0])

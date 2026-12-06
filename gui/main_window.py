@@ -120,7 +120,8 @@ class MainWindow(QtWidgets.QMainWindow):
         text = "K = [" + ", ".join(f"{k:.2f}" for k in st.K) + "]"
         if st.reader is not None:
             dev = st.reader.applied_settings.get("K")
-            if dev is None or len(dev) != len(st.K) or any(abs(a - b) > 1e-9 for a, b in zip(dev, st.K)):
+            dev_ki = float(st.reader.applied_settings.get("Ki", 0.0))   # Ki'siz set_gain = 0 (LQR)
+            if dev is None or len(dev) != len(st.K) or any(abs(a - b) > 1e-9 for a, b in zip(dev, st.K))                     or abs(dev_ki - st.Ki) > 1e-9:
                 text += "  (cihaza gönderilmedi)"
         if text + "  " != self.s_K.text():
             self.s_K.setText(text + "  ")
