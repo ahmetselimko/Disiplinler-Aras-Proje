@@ -79,11 +79,12 @@ def install_excepthook(app, log=None, log_path=None) -> None:
 MODE_COLORS = {
     "IDLE": "#7f8c8d", "HOMING": "#8e44ad", "WAIT": "#2980b9",
     "SWING_UP": "#e67e22", "BALANCE": "#27ae60", "FAULT": "#c0392b", "FRICTION": "#16a085",
+    "STEP": "#d35400",
 }
 MODE_TR = {
     "IDLE": "BEKLEMEDE", "HOMING": "KALİBRASYON", "WAIT": "ELLE KALDIRIN",
     "SWING_UP": "SWING-UP", "BALANCE": "DENGE (LQR)", "FAULT": "HATA / STOP",
-    "FRICTION": "SÜRTÜNME ÖLÇÜMÜ",
+    "FRICTION": "SÜRTÜNME ÖLÇÜMÜ", "STEP": "BASAMAK TESTİ",
 }
 
 
@@ -153,7 +154,7 @@ def mono_font() -> QtGui.QFont:
     return f
 
 
-MODE_SHORT = {"HOMING": "HOME", "SWING_UP": "SWING", "BALANCE": "LQR", "FRICTION": "SÜRT"}
+MODE_SHORT = {"HOMING": "HOME", "SWING_UP": "SWING", "BALANCE": "LQR", "FRICTION": "SÜRT", "STEP": "BASAMAK"}
 
 
 def setup_mode_axis(plot):

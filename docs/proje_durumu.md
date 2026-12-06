@@ -98,6 +98,9 @@ Toplantı notları ve tahtadaki plana göre:
 * **Ray uzunluğu** 60 grubun hiçbirinde sağlamlığı ya da kalkan koşu sayısını değiştirmedi (yalnız iki grupta başarısızlığın biçimi değişti: ray ucuna çarpma ↔ düşüp yeniden kalkma); kalkan koşularda araba en fazla 0.34 m gitti: mevcut swing-up kazançlarıyla ±0.40 m yetiyor.
 * Varsayılanlar (eşikler #11, `rail_half`) değiştirilmedi; karar iki ekibin.
 
+### Sistem tanılama araçları (06.12.2026)
+Donanım gelince parametreleri ölçümden çıkarmak için: cihazda `step` komutu / `STEP` modu (açık çevrim ±V basamağı, FRICTION korumalarıyla; firmware + sanal ESP32), `pendulum_lab/analysis/sysid.py` (basamaklardan α, b_t, F_c ve Kt/Ke/R/T_f; serbest salınımdan ω_n, J, I, l, c), `tools/sistem_tanilama.py` (params.json önerisi + grafik), Canlı sekmede **Basamak Testi**. Prosedür: [`sistem_tanilama.md`](sistem_tanilama.md). Bulgu: bu sarkaçta I ≈ m·l² olduğundan salınım frekansı l'ye neredeyse duyarsız; l dengeleyerek ölçülmeli (ya da iki kayıt yöntemi). Bağımsız inceleme turları: henüz yapılmadı.
+
 ## 4. Bağımsız kod incelemesi
 
 Kod, yazandan bağımsız bir yapay zekâ ajanına inceletildi. Ajan fizik denklemlerini kendisi türetip karşılaştırdı, testleri çalıştırdı ve şüphelendiği hataları küçük betiklerle doğruladı.

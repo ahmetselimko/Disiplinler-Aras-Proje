@@ -5,7 +5,7 @@ enerji bazlı swing-up çalışır. Geçiş yazılımsaldır ve histerezislidir 
     SWING_UP → BALANCE :  |θ| < catch_deg  ve |θ̇| < catch_dth  ve |x| < catch_x  ve |ẋ| < catch_dx
     BALANCE  → SWING_UP:  |θ| > release_deg
     WAIT/SWING_UP/BALANCE → FAULT : |x| > rail_half − soft_margin (motor gücü kesilir). Firmware ve sanal
-        ESP32 bunu FRICTION'da da, limit switch'i HOMING/FRICTION'da da denetler (bu sınıfın dışında).
+        ESP32 bunu FRICTION/STEP'te de, limit switch'i HOMING/FRICTION/STEP'te de denetler (bu sınıfın dışında).
     FAULT'tan STOP (→ IDLE) ya da HOME (→ HOMING) ile çıkılır; BAŞLAT yalnız IDLE'dan kabul edilir.
     Cihaz BAŞLAT'ı araba ray ucuna yakınsa veya hâlâ hareket ediyorsa da reddeder (start_block_reason).
 
@@ -44,6 +44,7 @@ class Mode(str, Enum):
     BALANCE = "BALANCE"    # LQR
     FAULT = "FAULT"        # ray sınırı / acil durum — motor kapalı
     FRICTION = "FRICTION"  # sürtünme ölçümü (control/friction.py; firmware/sanal cihaz)
+    STEP = "STEP"          # açık çevrim gerilim basamağı testi (control/step_test.py; sistem tanılama)
 
 
 MODE_CODES = {m: i for i, m in enumerate(Mode)}
@@ -110,7 +111,7 @@ class Supervisor:
     def update(self, s) -> tuple[float, Mode]:
         """Bir kontrol adımı. s = [x, dx, th, dth] (ölçülen/kestirilen). (u, mod) döndürür."""
         p = self.p
-        if self.mode in (Mode.IDLE, Mode.HOMING, Mode.FAULT, Mode.FRICTION):
+        if self.mode in (Mode.IDLE, Mode.HOMING, Mode.FAULT, Mode.FRICTION, Mode.STEP):
             return 0.0, self.mode
         if abs(s[0]) > p.rail_half - self.soft_margin:
             self.mode = Mode.FAULT
