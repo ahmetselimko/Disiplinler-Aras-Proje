@@ -31,7 +31,7 @@ import numpy as np
 from .analysis.summary import TrialSummary, compute_trial_summary
 from .comm.reader import COLUMNS, OLD_COLUMNS, match_ack, mode_name
 from .control.lqr import design_lqr
-from .control.supervisor import CATCH_DEG, RELEASE_DEG, Mode, Supervisor
+from .control.supervisor import CATCH_DEG, LQI_ULIM, RELEASE_DEG, Mode, Supervisor
 from .control.swingup import EnergySwingUp
 from .model.params import PendulumParams
 from .sim.simulator import SensorModel, SimResult, simulate_closed_loop
@@ -364,6 +364,24 @@ def _extract_replay_config(meta: dict, fallback_state=None):
     return p, sup_p, K, Ts, swingup, catch_deg, release_deg, swingup_enabled, x_ref
 
 
+def _lqi_settings(meta: dict) -> tuple[float, float]:
+    """LQI (Ki, lqi_ulim): cihazın onayladığı > kayıt başlığı > kapalı (Ki = 0). Onaylı ayarlarda K var ama Ki
+    yoksa cihaz saf LQR çalışıyordur (Ki'siz set_gain Ki'yi 0 yapar)."""
+    ack = meta.get("device_acknowledged_settings") or {}
+    if "Ki" in ack:
+        Ki = ack["Ki"]
+    elif "K" in ack:
+        Ki = 0.0
+    else:
+        Ki = meta.get("Ki", 0.0)
+    ulim = ack.get("lqi_ulim", meta.get("lqi_ulim", LQI_ULIM))
+    try:
+        Ki, ulim = float(Ki), float(ulim)
+    except (TypeError, ValueError):
+        return 0.0, LQI_ULIM
+    return (Ki if math.isfinite(Ki) else 0.0), (ulim if math.isfinite(ulim) and ulim >= 0 else LQI_ULIM)
+
+
 def _catch_limits(meta: dict, fallback_state=None) -> dict:
     """LQR'a geçiş sınırları (catch_dth, catch_x, catch_dx): cihazın onayladığı > kayıt başlığı > AppState."""
     ack = meta.get("device_acknowledged_settings") or {}
@@ -401,6 +419,8 @@ def _settings_at_row(session: RecordedSession, row: int, end_row: int | None = N
                 continue
             if before:
                 ack.update(req[1])
+                if req[0] == "set_gain" and "Ki" not in req[1]:
+                    ack.pop("Ki", None)                     # Ki'siz set_gain = LQR (cihaz Ki'yi 0 yapar)
             elif end_row is None or at < end_row:
                 later.update(req[1].keys())
         elif kind == "Event" and ev.get("name") == "boot":
@@ -410,6 +430,10 @@ def _settings_at_row(session: RecordedSession, row: int, end_row: int | None = N
         elif kind == "pc_design_snapshot" and before:
             snap = ev.get("settings")
             if isinstance(snap, dict):
+                if not snap.get("lqi_enabled"):
+                    # LQI alanları yalnız açıkken yazılır: kapalı anlık görüntü eski Ki'yi silmeli
+                    for k in ("lqi_enabled", "q_i", "Ki", "lqi_ulim"):
+                        meta.pop(k, None)
                 meta.update({k: v for k, v in snap.items()
                              if k not in ("device_acknowledged_settings", THETA_SIGN_KEY, DEVICE_THETA_KEY)})
     meta["device_acknowledged_settings"] = ack
@@ -474,6 +498,7 @@ def compare_recording_with_simulation(
         meta, fallback_state=fallback_state
     )
 
+    Ki, lqi_ulim = _lqi_settings(meta)
     sup = Supervisor(
         sup_p,
         K,
@@ -481,6 +506,9 @@ def compare_recording_with_simulation(
         catch_deg=catch_deg,
         release_deg=release_deg,
         swingup_enabled=swingup_enabled,
+        Ki=Ki,
+        lqi_ulim=lqi_ulim,
+        Ts=Ts,
     )
     for k, v in _catch_limits(meta, fallback_state).items():
         if hasattr(sup, k):                 # Supervisor'ın desteklediği geçiş sınırları

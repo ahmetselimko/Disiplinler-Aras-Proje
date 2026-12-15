@@ -79,9 +79,10 @@ class StateSpace:
             s = Ad @ s + Bd @ u
         return t, y
 
-    def closed_loop_step_discrete(self, K, Ts: float, T: float = 5.0, amplitude: float = 1.0):
+    def closed_loop_step_discrete(self, K, Ts: float, T: float = 5.0, amplitude: float = 1.0, Ki: float = 0.0):
         """ESP32 gibi: tesis ZOH ile Ts'de ayrıklaştırılır, u = −K(s − r·e₁) her Ts'de bir hesaplanır.
-        dlqr ile tasarlanan K için doğru karşılaştırma budur. (t, y) döndürür."""
+        dlqr ile tasarlanan K için doğru karşılaştırma budur. Ki ≠ 0 ise LQI: u −= Ki·z, z += Ts·(x − r)
+        (Supervisor/firmware sırası; doyum ve sınır yok — doğrusal). (t, y) döndürür."""
         K = np.atleast_2d(K)
         Ad, Bd = c2d(self.A, self.B, Ts)
         n = int(round(T / Ts)) + 1
@@ -89,9 +90,14 @@ class StateSpace:
         r[0] = amplitude
         s = np.zeros(self.A.shape[0])
         y = np.empty((n, self.C.shape[0]))
+        z = 0.0
         for k in range(n):
             y[k] = self.C @ s
-            s = Ad @ s + Bd @ (-K @ (s - r))
+            u = -K @ (s - r)
+            if Ki:
+                u = u - Ki * z
+                z += Ts * (s[0] - r[0])
+            s = Ad @ s + Bd @ u
         return np.arange(n) * Ts, y
 
     def initial(self, x0, T: float = 5.0, n: int = 1000):

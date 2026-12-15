@@ -100,7 +100,7 @@ class MockDevice:
         self.x_offset = self.s[0]                 # enkoder açılışta 0 okur
         self.homed = False
         K, _, _ = design_lqr(self.p, DEFAULT_Q, [[DEFAULT_R]], Ts=Ts)
-        self.sup = Supervisor(self.p, K)
+        self.sup = Supervisor(self.p, K, Ts=Ts)
         self.sensor = SensorModel.for_params(self.p, seed=seed, gyro=gyro)
         # MPU6050 (firmware USE_MPU6050): açılışta calib bias'ı ölçer (sanal: gerçek bias + küçük ölçüm hatası)
         self.gyro = gyro
@@ -140,7 +140,7 @@ class MockDevice:
     # ------------------------------------------------------------ yaşam döngüsü
     def start(self):
         self._running = True
-        self._emit(P.encode_event("boot", fw=FW_NAME, theta=P.THETA_CONVENTION, Ts=self.Ts))
+        self._emit(P.encode_event("boot", fw=FW_NAME, theta=P.THETA_CONVENTION, Ts=self.Ts, lqi=1))
         if self.mpu_ok:                                  # firmware: açılış kalibrasyonunun sonucu (protokol §3.2)
             self._emit(P.encode_event("calib", ok=True, gyro_bias=round(self._gyro_bias, 5)))
         else:
@@ -222,9 +222,15 @@ class MockDevice:
             # angle_ok: sanal sensör her zaman kalibre (firmware'de açılış/calib sonucunu söyler)
             extra = {"gyro": self.mpu_ok, "i2c_us": MOCK_I2C_US} if self.gyro else {}
             return P.encode_ack("ping", True, "pong", Ts=self.Ts, fw=FW_NAME, theta=P.THETA_CONVENTION,
-                                homed=self.homed, angle_ok=True, **extra)
+                                lqi=1, homed=self.homed, angle_ok=True, **extra)
         if cmd == "set_gain":  # çalışırken de kabul edilir (firmware kritik bölgede değiştirir)
-            sup.set_gain(a.get("K", []))
+            Ki = a.get("Ki")            # firmware gibi: Ki yoksa (ya da null) 0 = saf LQR
+            Ki = 0.0 if Ki is None else Ki
+            ok = (isinstance(Ki, (int, float)) and not isinstance(Ki, bool)
+                  and abs(Ki) <= P.KI_LIMIT and math.isfinite(Ki))   # önce sınır: dev tamsayıda OverflowError yok
+            if not ok:
+                return P.encode_ack("set_gain", False, "Ki sonlu değil ya da sınır dışı")
+            sup.set_gain(a.get("K", []), Ki)
             return P.encode_ack("set_gain")
         if cmd == "set_param":
             err = self._check_params(a)
@@ -364,6 +370,8 @@ class MockDevice:
             sup.p.u_max = val
         elif key == "telemetry_hz":
             self.telemetry_hz = int(val)
+        elif key == "lqi_ulim":
+            sup.lqi_ulim = val
         elif key == "gyro_mix":
             self.gyro_mix = val                   # jiroskop yoksa etkisiz (firmware USE_MPU6050 0 gibi)
         elif key == "fc_volt":

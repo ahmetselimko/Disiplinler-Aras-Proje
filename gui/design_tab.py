@@ -7,7 +7,7 @@ import pyqtgraph as pg
 from PyQt5 import QtWidgets
 
 from pendulum_lab.analysis.linear import StateSpace
-from pendulum_lab.control.lqr import design_lqr
+from pendulum_lab.control.lqr import design_lqi, design_lqr
 from pendulum_lab.control.swingup import EnergySwingUp
 from pendulum_lab.export import write_gains_header
 from pendulum_lab.model.motor import max_cart_force, max_cart_speed
@@ -126,6 +126,23 @@ class DesignTab(QtWidgets.QWidget):
         f.addRow("R  (giriş cezası)", self.w_R)
         self.w_Ts = spin(state.Ts * 1000, 1, 20, 0, 1, "ms")   # firmware 1 ms FreeRTOS tikiyle çalışır
         f.addRow("ESP32 kontrol periyodu Ts", self.w_Ts)
+        # LQI: araba konum hatasının integrali (Coulomb sürtünmesinin dengedeki limit çevrimini küçültür)
+        self.w_lqi = QtWidgets.QCheckBox("İntegral etki (LQI) — araba konumu")
+        self.w_lqi.setChecked(state.lqi_enabled)
+        self.w_lqi.setToolTip("Kapalıyken saf LQR (varsayılan). Açıkken K ve Ki birlikte, genişletilmiş durumla "
+                              "[x, ẋ, θ, θ̇, ∫(x−x_ref)] ayrık olarak tasarlanır. Cihaz LQI desteği bildirmezse K gönderilmez.")
+        f.addRow(self.w_lqi)
+        self.w_qi = spin(state.q_i, 1e-3, 1e5, 3)
+        self.w_qi.setToolTip("∫(x − x_ref) durumunun Q ağırlığı. Büyüdükçe konum hatası daha hızlı kapanır ama "
+                             "dürtmede aşma artar; çok büyükse (binler) sürtünmeli sistem bozulur")
+        f.addRow("q_i  integral ağırlığı", self.w_qi)
+        self.w_lqi_ulim = spin(state.lqi_ulim, 0, 24, 2, suffix="V")
+        self.w_lqi_ulim.setToolTip("Anti-windup: integral katkısının sınırı |Ki·z|. Sürtünmeyi yenen gerilimden büyük olmalı")
+        f.addRow("İntegral sınırı |Ki·z|", self.w_lqi_ulim)
+        self.w_qi.setEnabled(state.lqi_enabled)
+        self.w_lqi_ulim.setEnabled(state.lqi_enabled)
+        self.w_lqi.toggled.connect(self.w_qi.setEnabled)
+        self.w_lqi.toggled.connect(self.w_lqi_ulim.setEnabled)
         left.addWidget(g_lqr)
 
         g_su = QtWidgets.QGroupBox("Swing-up ve geçiş")
@@ -278,7 +295,11 @@ class DesignTab(QtWidgets.QWidget):
             Q = [w.value() for w in self.w_Q]
             R, Ts = self.w_R.value(), self.w_Ts.value() / 1000
             Kc, _, evc = design_lqr(p, Q, [[R]])
-            Kd, _, evd = design_lqr(p, Q, [[R]], Ts=Ts)
+            lqi, q_i = self.w_lqi.isChecked(), self.w_qi.value()
+            if lqi:
+                Kd, Ki, _, evd = design_lqi(p, Q, [[R]], q_i, Ts)
+            else:
+                (Kd, _, evd), Ki = design_lqr(p, Q, [[R]], Ts=Ts), 0.0
         except Exception as e:
             QtWidgets.QMessageBox.warning(self, "Tasarım hatası", str(e))
             return False
@@ -287,6 +308,7 @@ class DesignTab(QtWidgets.QWidget):
         st.catch_deg, st.release_deg = self.w_catch.value(), self.w_release.value()
         st.catch_dth, st.catch_x, st.catch_dx = self.w_catch_dth.value(), self.w_catch_x.value(), self.w_catch_dx.value()
         st.K, st.cl_poles = Kd.ravel(), evd
+        st.lqi_enabled, st.q_i, st.Ki, st.lqi_ulim = lqi, q_i, float(Ki), self.w_lqi_ulim.value()
         self._remember_motor()
         st.params_changed.emit()
         st.gains_changed.emit()
@@ -313,9 +335,11 @@ class DesignTab(QtWidgets.QWidget):
             f"Gözlenebilirlik (x, θ ölçülerek): rank {np.linalg.matrix_rank(ss.obsv())}/4",
             "", f"Sürekli LQR  K = {_fmt(Kc.ravel())}",
             f"Kapalı çevrim kutupları: {_fmt(evc)}",
-            "", f"Ayrık LQR (Ts = {Ts * 1000:.2f} ms)  K = {_fmt(Kd.ravel())}   ← ESP32'ye gönderilecek",
+            "", f"Ayrık {'LQI' if lqi else 'LQR'} (Ts = {Ts * 1000:.2f} ms)  K = {_fmt(Kd.ravel())}"
+                + (f"  Ki = {Ki:.4f}" if lqi else "") + "   ← ESP32'ye gönderilecek",
             f"|z| = {_fmt(np.abs(evd))}  → {'kararlı' if np.all(np.abs(evd) < 1) else 'KARARSIZ'}",
-            "", "Kontrol kanunu: u = −(K0·(x−x_ref) + K1·ẋ + K2·θ + K3·θ̇)",
+            "", "Kontrol kanunu: u = −(K0·(x−x_ref) + K1·ẋ + K2·θ + K3·θ̇)"
+                + ("  − Ki·z,  z = Σ Ts·(x − x_ref)  (|Ki·z| ≤ sınır; BALANCE'a girişte z = 0)" if lqi else ""),
         ]
         if p.input_mode == "voltage" and max_cart_speed(p) < 0.8:
             lines.append("UYARI: araba en yüksek hızı düşük (<0.8 m/s); swing-up için redüktör oranı / kasnak gözden geçirilmeli.")
@@ -345,7 +369,8 @@ class DesignTab(QtWidgets.QWidget):
             try:
                 write_gains_header(path, st.p, st.K, st.Ts, Q=st.Q, R=st.R, swingup=st.swingup,
                                    catch_deg=st.catch_deg, release_deg=st.release_deg,
-                                   catch_dth=st.catch_dth, catch_x=st.catch_x, catch_dx=st.catch_dx)
+                                   catch_dth=st.catch_dth, catch_x=st.catch_x, catch_dx=st.catch_dx,
+                                   Ki=st.Ki, lqi_ulim=st.lqi_ulim)
             except (OSError, ValueError) as e:  # yazma izni yok / Ts aralık dışı
                 QtWidgets.QMessageBox.warning(self, "gains.h yazılamadı", str(e))
                 return

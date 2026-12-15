@@ -271,7 +271,8 @@ class SimulationPage(QtWidgets.QWidget):
         real.m, real.l = real.m * k, real.l * k
         sup = Supervisor(st.p, st.K, swingup=copy.deepcopy(st.swingup), catch_deg=st.catch_deg,
                          catch_dth=st.catch_dth, catch_x=st.catch_x, catch_dx=st.catch_dx,
-                         release_deg=st.release_deg, swingup_enabled=self.swing_cb.isChecked())
+                         release_deg=st.release_deg, swingup_enabled=self.swing_cb.isChecked(),
+                         Ki=st.Ki, lqi_ulim=st.lqi_ulim, Ts=st.Ts)   # LQI kapalıyken Ki = 0
         sup.x_ref = st.x_ref   # cihaza gönderilen hedef konumla aynı (Matlab dalı da kullanıyor)
         sup.start()
         use_gyro = self.real_cb.isChecked() and self.gyro_cb.isChecked()
@@ -377,7 +378,8 @@ class StepPage(QtWidgets.QWidget):
 
     def compute(self):
         st = self.state
-        t, y = StateSpace.from_params(st.p).closed_loop_step_discrete(st.K, st.Ts, self.T.value(), self.amp.value())
+        t, y = StateSpace.from_params(st.p).closed_loop_step_discrete(st.K, st.Ts, self.T.value(), self.amp.value(),
+                                                                        Ki=st.Ki)   # LQI kapalıyken 0
         self.cx.setData(t, y[:, 0])
         self.cth.setData(t, np.degrees(y[:, 1]))
         i = step_info(t, y[:, 0])

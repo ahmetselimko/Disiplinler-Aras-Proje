@@ -10,8 +10,8 @@ from PyQt5 import QtCore
 
 from pendulum_lab.comm import protocol as P
 from pendulum_lab.comm.transport import SimTransport
-from pendulum_lab.control.lqr import design_lqr
-from pendulum_lab.control.supervisor import CATCH_DEG, CATCH_DTH, CATCH_DX, CATCH_X, RELEASE_DEG
+from pendulum_lab.control.lqr import LQI_QI, design_lqi, design_lqr
+from pendulum_lab.control.supervisor import CATCH_DEG, CATCH_DTH, CATCH_DX, CATCH_X, LQI_ULIM, RELEASE_DEG
 from pendulum_lab.control.swingup import EnergySwingUp
 from pendulum_lab.model.params import PendulumParams, load_params
 
@@ -64,6 +64,12 @@ class AppState(QtCore.QObject):
         self.device_theta = None
         self._last_info = -1e9
         self.K = np.zeros(4)
+        # LQI (araba konumuna integral etki): varsayılan KAPALI → Ki = 0, davranış saf LQR ile aynı
+        self.lqi_enabled = False
+        self.q_i = LQI_QI
+        self.lqi_ulim = LQI_ULIM
+        self.Ki = 0.0
+        self.device_lqi = False         # cihaz ping/boot'ta "lqi":1 bildirdi mi (Ki'yi anlıyor mu)
         self.cl_poles = np.array([])
         self.reader = None
         self.recorder = None
@@ -71,8 +77,11 @@ class AppState(QtCore.QObject):
         self.compute_gains()
 
     def compute_gains(self):
-        K, _, ev = design_lqr(self.p, self.Q, [[self.R]], Ts=self.Ts)
-        self.K, self.cl_poles = K.ravel(), ev
+        if self.lqi_enabled:
+            K, Ki, _, ev = design_lqi(self.p, self.Q, [[self.R]], self.q_i, self.Ts)
+        else:
+            (K, _, ev), Ki = design_lqr(self.p, self.Q, [[self.R]], Ts=self.Ts), 0.0
+        self.K, self.Ki, self.cl_poles = K.ravel(), float(Ki), ev
         self.gains_changed.emit()
 
     # ------------------------------------------------------------ bağlantı
@@ -101,6 +110,7 @@ class AppState(QtCore.QObject):
         self.device_Ts = None
         self.device_info_seen = False   # ping yanıtı / boot olayı geldi mi
         self.device_theta = None        # cihazın bildirdiği θ kuralı ("sol"); eski firmware bildirmez
+        self.device_lqi = False
         self._last_info = -1e9          # yeni bağlantı: ilk cihaz bilgisi ayarları mutlaka yükler
         self.connection_changed.emit(reader is not None)
 
@@ -113,6 +123,7 @@ class AppState(QtCore.QObject):
             self.device_Ts = float(data["Ts"])
         self.device_info_seen = True             # boot ya da ping yanıtı
         self.device_theta = data.get("theta")
+        self.device_lqi = bool(data.get("lqi"))
         now = time.monotonic()
         if not boot and now - self._last_info < 1.0:
             return
@@ -184,13 +195,19 @@ class AppState(QtCore.QObject):
             self.log.emit(f"UYARI: cihaz Ts = {self.device_Ts * 1000:g} ms, tasarım Ts = {self.Ts * 1000:g} ms. "
                           "K gönderilmedi — Tasarım sekmesinde Ts'yi cihazla aynı yapıp tekrar hesaplayın.")
             return False
+        if self.Ki != 0.0 and not self.device_lqi:
+            # LQI için tasarlanmış K integralsiz çalışırsa tasarım geçersiz: ikisi birlikte gitmeli
+            self.log.emit("K gönderilmedi: LQI açık ama cihaz LQI desteği bildirmedi (\"lqi\":1 yok; başka/eski "
+                          "firmware). Tasarım sekmesinde LQI'yi kapatıp yeniden hesaplayın ya da firmware'i güncelleyin.")
+            return False
         su = self.swingup
         self.x_ref = self.clamp_xref(self.x_ref)
         # Cihaz set_param'ı "hepsi ya da hiçbiri" uygular; güvenlik açısından önemli swing-up anahtarı
         # başka bir alanın reddiyle kaybolmasın diye AYRI mesajlarla gönderilir.
         # Her mesaj bağımsız gönderilir: biri yerelde reddedilirse (ör. aralık dışı) diğerleri yine gider,
         # cihaz yarı güncellenmiş kalmaz; gönderilemeyenler topluca bildirilir.
-        msgs = [("set_gain", dict(K=self.K.tolist())),
+        # Ki yalnız LQI açıkken gider; Ki'siz set_gain cihazda Ki'yi 0 yapar (mesaj eskisiyle birebir)
+        msgs = [("set_gain", dict(K=self.K.tolist(), Ki=self.Ki) if self.Ki != 0.0 else dict(K=self.K.tolist())),
                 ("set_param", dict(catch_deg=self.catch_deg, release_deg=self.release_deg)),
                 ("set_param", dict(catch_dth=self.catch_dth, catch_x=self.catch_x, catch_dx=self.catch_dx)),
                 ("set_param", dict(k_E=su.k_E, a_max=su.a_max, k_x=su.k_x, k_v=su.k_v, E_ratio=su.E_ratio)),
@@ -198,11 +215,14 @@ class AppState(QtCore.QObject):
         if self.p.input_mode == "voltage":       # Coulomb telafisi, gerilim olarak (firmware: fc_N = fc_volt·α)
             msgs.append(("set_param", dict(fc_volt=min(6.0, self.p.F_coulomb / self.p.motor.alpha))))
         msgs.append(("set_param", dict(x_ref=self.x_ref)))
+        if self.Ki != 0.0:
+            msgs.append(("set_param", dict(lqi_ulim=self.lqi_ulim)))
         failed = [", ".join(f) for cmd, f in msgs if not self.send(cmd, **f)]
         if failed:
             self.log.emit("UYARI: şu ayarlar GÖNDERİLEMEDİ, cihaz eski değerlerini kullanıyor: " + "; ".join(failed))
             return False
-        self.log.emit("K = [" + ", ".join(f"{k:.3f}" for k in self.K) + "] ve ayarlar gönderildi "
+        ki = f", Ki = {self.Ki:.3f} (LQI)" if self.Ki != 0.0 else ""
+        self.log.emit("K = [" + ", ".join(f"{k:.3f}" for k in self.K) + f"]{ki} ve ayarlar gönderildi "
                       "(reddedilen olursa aşağıda ✗ ile görünür).")
         return True
 
@@ -229,6 +249,9 @@ class AppState(QtCore.QObject):
     def get_metadata(self) -> dict:
         """CSV başlığı için tüm parametre, kazanç ve ayarları sözlük olarak döndürür."""
         su = self.swingup
+        # LQI alanları yalnız açıkken yazılır: kapalıyken kayıt başlığı eskisiyle aynı
+        lqi = ({"lqi_enabled": True, "q_i": float(self.q_i), "Ki": float(self.Ki), "lqi_ulim": float(self.lqi_ulim)}
+               if self.lqi_enabled else {})
         return {
             "schema_version": 1,
             # cihazın θ kuralı: eski (θ sağa +) firmware'e bağlıyken telemetri eski kuraldadır, load_recording
@@ -264,6 +287,7 @@ class AppState(QtCore.QObject):
                 "E_ratio": float(su.E_ratio),
             },
             "params": self.p.to_dict(),
+            **lqi,
         }
 
     def _record_design_snapshot(self):

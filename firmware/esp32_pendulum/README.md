@@ -124,9 +124,13 @@ Varsayılan `END_SENSORS 1`. Sensörler henüz takılmamışken kartı denemek g
 | `KalmanEst` (dik bölgede, `USE_KALMAN 1`; `0` ile kapatılır) | `pendulum_lab/filters.py::KalmanFilter`, `design_kalman` (test: `test_firmware_kalman_matches_python`) |
 | `ENC_CPR_MOTOR` (44), `X_PER_COUNT` | `pendulum_lab/filters.py::ENC_CPR_MOTOR`, `encoder_resolution` (test: `test_simulated_encoder_resolution_matches_firmware`) |
 | telemetri `snprintf` biçimi | `pendulum_lab/comm/protocol.py::encode_telemetry` |
+| LQI integratörü (`lqi_z`, BALANCE dalı; `set_gain` `Ki`) | `supervisor.py::Supervisor.lqi_input`, `set_gain` (test: `tests/test_lqi.py::test_firmware_lqi_matches_supervisor`) |
 | `PARAM_LIMITS`, komut kabul/ret kuralları | `protocol.py::SET_PARAM_LIMITS`, `mock_device.py::_handle` (test: `test_firmware_param_limits_match_python`) |
 
 Birinde yapılan değişiklik diğerine de yansıtılmalıdır. Python tarafı testlerle doğrulanır (`tests/test_control.py`).
+
+## LQI — araba konumuna integral etki (isteğe bağlı, varsayılan kapalı)
+`gains.h` LQI kapalıyken dışa aktarıldıysa (varsayılan) `LQR_KI_INIT` / `LQI_ULIM` içermez; firmware `#ifndef` ile Ki = 0 (saf LQR) ve sınır 3 V alır, davranış eskisiyle birebir aynıdır. Arayüzde LQI açıkken dışa aktarılan `gains.h` bu iki makroyu yazar (LQR_K o zaman LQI tasarımının K'sıdır). Çalışırken `set_gain` `"Ki"` ve `set_param lqi_ulim` ile değişir; cihaz boot/ping'de `"lqi":1` bildirir. Kanun ve anti-windup kuralları: `docs/protokol.md` §2. CI bu yolu ayrıca `-DLQR_KI_INIT=-31.0f` ile derler. Başka bir firmware kullanılacaksa LQI'yi destekleyene kadar arayüzde kapalı tutun (PC zaten `lqi` bildirmeyen cihaza LQI'li K göndermez).
 
 ## Coulomb sürtünme telafisi (#12, firmware'e eklendi — derleyen/düzenleyen için not)
 "Modele Coulomb sürtünmesi eklemek" görevinde (#12) firmware'e bilerek eklenen parçalar. Derleme hatalarını düzeltirken (#8) **kaldırılmamalı veya değiştirilmemelidir**; Python'daki karşılığıyla birebir aynı olmalı:

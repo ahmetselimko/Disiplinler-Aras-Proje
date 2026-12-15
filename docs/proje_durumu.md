@@ -389,3 +389,30 @@ Aşağıdaki işler gerçek ölçüleri ya da mekanizmayı beklemeden, yer tutuc
 3. Kalman filtresinin (#14) gerçek kartta titreşimi azalttığını doğrulamak; model tutmazsa `USE_KALMAN 0` ile kapatıp parametreleri düzeltmek.
 4. Step motor seçilirse firmware'in motor sürme kısmını yazmak.
 5. İsteğe bağlı: Wi-Fi/WebSocket ile kablosuz telemetri (ESP32'de mümkün), otomatik parametre tanılama (kayıttan m, b, c tahmini).
+
+## LQI — araba konumuna integral etki (dal `claude/lqi-integral-618b3b`, 06.12.2026)
+İsteğe bağlı, **varsayılan kapalı** (Ki = 0 iken davranış, `set_gain` mesajı, telemetri, kayıt başlığı ve `gains.h` eskisiyle aynı; başka ekibin firmware'i için güvenli). Tasarım `control/lqr.py::design_lqi` (genişletilmiş durum [x, ẋ, θ, θ̇, ∫(x−x_ref)], ayrık), uygulama `Supervisor.lqi_input` = firmware BALANCE dalı; anti-windup: doyumda koşullu integral + \|Ki·z\| ≤ `lqi_ulim` + BALANCE'a girişte sıfırlama. Protokol: `set_gain` `"Ki"`, `set_param lqi_ulim`, boot/ping `"lqi":1` (`docs/protokol.md`). Arayüz: Tasarım sekmesi "İntegral etki (LQI)" + q_i (varsayılan 100) + sınır (3 V).
+
+**Bulgu:** sürtünmeli modelde (F_c ≈ 3 N, telafi dengede yok) LQR'ın "~0.14 m ölü bandı" sabit bir hata değil, ~12 s periyotlu bir **limit çevrim**dir. LQI onu ortadan kaldırmaz, küçültür; mm hedefi tutmadı (kullanıcı kararıyla ölçüt güncellendi). `config/params.json`, Q = diag(10,1,100,1), R = 0.1, Ts = 2 ms, q_i = 100 (Ki = −31.0):
+
+| Durum | LQR | LQI |
+|---|---|---|
+| Limit çevrim genliği, ideal sensör | ±0.115 m | ±0.034 m |
+| Limit çevrim genliği, sensör + Kalman | ±0.142 m | ±0.040 m |
+| 0.5 N × 50 ms sarkaç dürtmesi sonrası en büyük \|x\| / θ | 0.241 m / 3.6° | 0.126 m / 5.8° |
+| 5 N × 50 ms araba dürtmesi sonrası en büyük \|x\| | 0.143 m | 0.041 m |
+
+q_i büyüdükçe genlik azalır ama aşma artar; q_i = 500 → ±0.024 m; çok büyük değerlerde (Q_x = 1000, q_i = 5000) sistem bozulur. Yalnız Q_x'i büyütmek de benzer kazanç verir (Q_x = 1000 → ±0.013 m, daha sert K). Gerçek yapışma (stiction) modeldekinden serttir: gerçek kartta avlanma salınımı olabilir, küçük q_i ile başlanmalı. Testler: `tests/test_lqi.py`.
+
+**Bağımsız denetim turları (Sonnet alt ajan):**
+
+| Tur | Bulgu | Durum |
+|---|---|---|
+| 1 | Sanal ESP32: dev tamsayı Ki'de `OverflowError` (firmware `ok:false` döner) | Düzeltildi (önce sınır, sonra isfinite) |
+| 1 | Analiz → basamak yanıtı ve "cihazdaki K farklı" uyarısı Ki'yi hesaba katmıyor (yanıltıcı, kararsız değil) | Düzeltildi (tur 1 sonrası: basamak yanıtı Ki'li, durum çubuğu Ki'yi de karşılaştırır) |
+| 1 | Aynı tikte 5→7→5 Ki değişiminde firmware z'yi korur, mock sıfırlar; hata mesajı önceliği farkı; LQI'li gains.h'de açılış Ki'si kayıtta görünmez | Not (pratikte erişilmez / yalnız metin) |
+| 1 | Sıra, doyum koşulu, kıstırma, sıfırlamalar, işaret, varsayılan-kapalı, CI ifadesi, belgeler | Doğru bulundu |
+| 2 | Oynatma: LQI kapatılınca sonraki tasarım anlık görüntüsü eski Ki'yi silmiyordu | Düzeltildi + test |
+| 2 | Firmware–Supervisor metin testi sıfırlama/kıstırma ifadelerini denetlemiyordu | Düzeltildi |
+| 2 | Durum çubuğu satırı bozuk sarılmıştı, Ki gösterilmiyordu; hassasiyet taraması Ki'yi almıyordu | Düzeltildi (`_run_case(Ki=0)`) |
+| 3 | Yeni bulgu yok (tur 2 düzeltmeleri varsayılan-kapalı davranışı bozmuyor) | Tamam |
