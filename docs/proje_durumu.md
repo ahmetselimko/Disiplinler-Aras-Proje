@@ -108,6 +108,19 @@ Toplantı notları ve tahtadaki plana göre:
 | 3 (06.12.2026) | 1 önemli (yanlış geçme): AC-4 testi dürtme hiç uygulanmasa da geçiyordu (sarkaç ±2° dışına çıkmayınca süre negatif); 1 küçük: başlangıç açıları (5°, 180°) belgeye bağlı değildi | Dürtmenin ±2° dışına çıkardığı şart (F = 0 mutasyonu artık düşüyor); başlangıç açıları sabit ve satırında aranıyor |
 | 4 (06.12.2026) | Düzeltmeler doğrulandı; K, link_timeout, homing referansı ve m/l mutasyonlarında testler düşüyor. **Yeni bulgu yok.** Tek düşük gözlem: AC-5 sanal ESP32 testi sınırı cihazın kendi payından okuyor ve `limit` nedenini de kabul ediyordu | Sabit pay (0.03 m) ve yalnız `rail` nedeni |
 
+### Denge kontrolcüsü karşılaştırması (06.12.2026)
+`python tools/kontrolcu_karsilastirma.py` → [`kontrolcu_karsilastirma.md`](kontrolcu_karsilastirma.md). LQR, iki kutup yerleştirme (PP-ζ0.7, PP-ITAE; kutup çarpımı LQR ile aynı) ve klasik ardışık ayarlı kaskad PID; hepsi aynı Supervisor, sensör, Kalman, Ts = 2 ms, ±12 V ile (yalnız simülasyon, tasarım değerleri, sürtünme telafisi kapalı).
+* LQR faz payı (68°), gecikme payı (84 ms) ve sarkaç darbesinde önde; iyi seçilmiş kutup yerleştirmeye (PP-ζ) göre fark küçük, ITAE desenine ve klasik ayarlı PID'ye göre büyük.
+* LQR'nin zayıf yanı: Coulomb sürtünmesiyle arabada ~±13 cm limit çevrim (integral yok; PID'de ~1.5 cm) ve gürültüde yüksek gerilim (1° gürültüde RMS 8.9 V, %70 oturma; PID 4.2 V, %100). LQI / sürtünme telafisi gerekçesi.
+* Kaskad PD-PD yapısı LQR'nin K'sını içerir: fark yapıda değil, ayar yöntemindedir.
+* Bağımsız inceleme (Sonnet alt ajanı):
+
+| Tur | Bulgu | Düzeltme |
+|---|---|---|
+| 1 | 12 bulgu, kod hatası yok: ITAE ω0 PID'den farklı kuralla seçilmiş (karikatür); değerlendirme metni JSON ile kısmen çelişkili ve abartılı; PID faz payı seçim kuralının sonucu olduğu yazılmamış; ±2° sınıfı eşik duyarlı; integral farkı "yöntem" diye sunulmuş; α=1 kararsızken paylar anlamsız; testler öz-referanslı | ITAE ω0 = 2·p_açık; tüm PID adaylarının payları raporda; son 3 s θ/x genlikleri eklendi; metin sayılara göre yeniden yazıldı; α=1 denetimi; gecikme payı–simülasyon, `_last_exit`, `_aggregate` testleri |
+| 2 | Tur 1 düzeltmeleri çoğunlukla yeterli; yeni: "sürtünme üstünlüğü integralden" iddiası integralsiz ITAE ile çelişiyor (ITAE x'i K[0] = −812 ile bastırıyor), PP-ζ PM yuvarlaması (42°), J'nin yalnız oturan koşulardan ortalandığı yazılmamış | Atıf düzeltildi (PID: integral; ITAE: yüksek konum kazancı + kırılganlık), 42°, MC J satırı etiketli |
+| 3 | Tur 2 düzeltmeleri yeterli; yalnız ITAE x genliğinin nominal koşuya ait olduğu belirtilmeli | "Nominal 5° koşusunda" eklendi; yeni bulgu yok, inceleme bitti |
+
 ## 4. Bağımsız kod incelemesi
 
 Kod, yazandan bağımsız bir yapay zekâ ajanına inceletildi. Ajan fizik denklemlerini kendisi türetip karşılaştırdı, testleri çalıştırdı ve şüphelendiği hataları küçük betiklerle doğruladı.
