@@ -121,6 +121,16 @@ Toplantı notları ve tahtadaki plana göre:
 | 2 | Tur 1 düzeltmeleri çoğunlukla yeterli; yeni: "sürtünme üstünlüğü integralden" iddiası integralsiz ITAE ile çelişiyor (ITAE x'i K[0] = −812 ile bastırıyor), PP-ζ PM yuvarlaması (42°), J'nin yalnız oturan koşulardan ortalandığı yazılmamış | Atıf düzeltildi (PID: integral; ITAE: yüksek konum kazancı + kırılganlık), 42°, MC J satırı etiketli |
 | 3 | Tur 2 düzeltmeleri yeterli; yalnız ITAE x genliğinin nominal koşuya ait olduğu belirtilmeli | "Nominal 5° koşusunda" eklendi; yeni bulgu yok, inceleme bitti |
 
+### Sistem tanılama araçları (06.12.2026)
+Donanım gelince parametreleri ölçümden çıkarmak için: cihazda `step` komutu / `STEP` modu (açık çevrim ±V basamağı, FRICTION korumalarıyla; firmware + sanal ESP32), `pendulum_lab/analysis/sysid.py` (basamaklardan α, b_t, F_c ve Kt/Ke/R/T_f; serbest salınımdan ω_n, J, I, l, c), `tools/sistem_tanilama.py` (params.json önerisi + grafik), Canlı sekmede **Basamak Testi**. Prosedür: [`sistem_tanilama.md`](sistem_tanilama.md). Bulgu: bu sarkaçta I ≈ m·l² olduğundan salınım frekansı l'ye neredeyse duyarsız; l dengeleyerek ölçülmeli (ya da iki kayıt yöntemi). Bağımsız inceleme turları (sonnet alt ajan; bulgular doğrulanıp düzeltildi):
+
+| Tur | Geçerli bulgu | Düzeltilen | Not |
+|---|---|---|---|
+| 1 | 5 | 5 | Test bitmeden/reddedilince telemetri 500 Hz'de kalıyordu; T_f = 0 ilk tahminde çökme; ölçülmemiş M/R/l ile placeholder kalkıyordu; mock metin/null V kabul ediyordu; CLI traceback + README. "Firmware eşlik testi yok" bulgusu yanlış (`test_firmware_step_matches_python` var); M_t = M + m bağlaşım ihmali (~%2) bilinçli |
+| 2 | 3 | 3 | Tartılmamış m ile placeholder kalkıyordu; test sürerken ikinci basış 200 Hz'e döndürüp kaydı bozuyordu; test sırasında kopan bağlantı; protokol.md |
+| 3 | 1 | 1 | `step` olayı kaybolursa 500 Hz bayrağı takılı kalıyordu → zaman aşımı |
+| 4 | 0 | — | Yalnız sanal cihaz test sırasında duraklatılırsa zaman aşımı erken dolar (kabul edildi) |
+
 ## 4. Bağımsız kod incelemesi
 
 Kod, yazandan bağımsız bir yapay zekâ ajanına inceletildi. Ajan fizik denklemlerini kendisi türetip karşılaştırdı, testleri çalıştırdı ve şüphelendiği hataları küçük betiklerle doğruladı.

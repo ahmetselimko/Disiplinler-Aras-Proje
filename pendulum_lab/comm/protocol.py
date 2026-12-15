@@ -12,6 +12,7 @@ PC → ESP32
   {"cmd":"hb"}  bağlantı bekçisi: PC bağlıyken HB_PERIOD_S'de bir gönderir, yanıt gelmez. Cihaz hareketli bir
                 moddayken LINK_TIMEOUT_S boyunca HİÇ satır almazsa FAULT "link" (USB koptu / arayüz çöktü)
   {"cmd":"friction"} → {"evt":"friction","ok":true,"v_pos":..,"v_neg":..,"v_c":..,"slope":..}
+  {"cmd":"step","V":3.0,"dur":0.5} → {"evt":"step","ok":true,"V":3.0,"dur":0.5}  (açık çevrim basamak, sistem tanılama)
   yalnız simülasyon: {"cmd":"kick","F":2.0,"dur":0.1,"at":"pole"|"cart"} (veya eski biçim {"cmd":"kick","dth":1.0})  {"cmd":"pause","on":1}  {"cmd":"reset","th0_deg":180}
 
 SET_PARAM_LIMITS bu protokolün TEK kaynağıdır; firmware'deki PARAM_LIMITS tablosu ve docs/protokol.md
@@ -26,9 +27,9 @@ from dataclasses import dataclass, field
 
 TELEMETRY_KEYS = ("n", "t", "x", "dx", "th", "dth", "u", "mode")
 COMMANDS = ("ping", "hb", "start", "stop", "estop", "home", "calib", "set_gain", "set_param", "friction",
-            "kick", "pause", "reset")
+            "step", "kick", "pause", "reset")
 # bağlantı bekçisi: PC "hb"yi bu aralıkla gönderir; cihaz hareketli modda (HOMING, SWING_UP, WAIT, BALANCE,
-# FRICTION) bu süre boyunca hiç komut satırı almazsa motoru keser (FAULT "link"). Firmware'deki
+# FRICTION, STEP) bu süre boyunca hiç komut satırı almazsa motoru keser (FAULT "link"). Firmware'deki
 # LINK_TIMEOUT_MS ile aynı olmalı (test denetler).
 # θ işaret kuralı (#50): θ > 0 sarkaç sola yatık. Firmware ve sanal ESP32 boot olayında ve ping yanıtında
 # "theta": THETA_CONVENTION bildirir; bildirmeyen (eski, θ sağa +) cihaza arayüz K göndermez.
@@ -53,6 +54,7 @@ FAULT_REASON_TEXT = {
 EVENT_TEXT = {
     "sensor_mismatch": "UYARI: mikro switch basıldı ama aynı taraftaki optik görmüyor: optik arızalı ya da "
                        "kaymış olabilir; denemeden önce kontrol edin",
+    "step": "basamak testi sonucu (ok=True ise kayıt tools/sistem_tanilama.py araba ile çözümlenir)",
 }
 # yalnız sanal ESP32'de geçerli komutlar (firmware'de yok): dürt, fiziği dondur/sürdür, başlangıç durumuna dön
 SIM_ONLY_COMMANDS = ("kick", "pause", "reset")

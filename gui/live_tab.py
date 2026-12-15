@@ -14,6 +14,10 @@ from PyQt5 import QtCore, QtWidgets
 from pendulum_lab.comm import protocol as P
 from pendulum_lab.comm.reader import COLUMNS
 from pendulum_lab.comm.transport import SimTransport
+from pendulum_lab.control import step_test as ST
+
+ST_TELEMETRY_HZ = 500         # basamak testinde telemetri hızı (her kontrol adımı)
+DEFAULT_TELEMETRY_HZ = 200    # firmware varsayılanı (protokol §3.1)
 from pendulum_lab.recorder import Recorder
 
 from .widgets import MODE_COLORS, MODE_TR, PendulumView, mono_font, push_with_confirm, setup_mode_axis, spin
@@ -127,6 +131,15 @@ class LiveTab(QtWidgets.QWidget):
         self.b_friction = QtWidgets.QPushButton("Sürtünme Ölç")
         self.b_friction.setToolTip("KALİBRE ET'ten sonra, sarkaç aşağıda dururken: araba iki yönde ~8 cm'er "
                                    "gider, motor + kayış sürtünmesini gerilim olarak ölçer")
+        self.b_step = QtWidgets.QPushButton("Basamak Testi")
+        self.b_step.setToolTip("Sistem tanılama (docs/sistem_tanilama.md): KALİBRE ET'ten sonra, sarkaç aşağıda "
+                               "dururken motora açık çevrim +V, sonra −V basamağı uygular. Önce kaydı başlatın; "
+                               "kayıt tools/sistem_tanilama.py ile çözümlenir")
+        self.step_V = spin(3.0, ST.ST_V_MIN, ST.ST_V_MAX, 1, 0.5, "V")
+        self.step_V.setToolTip("Basamak gerilimi. α ile Coulomb sürtünmesini ayırmak için en az iki farklı değerle "
+                               "tekrarlayın (ör. 2, 3.5, 5 V)")
+        self.step_dur = spin(500.0, ST.ST_DUR_MIN * 1000, ST.ST_DUR_MAX * 1000, 0, 50.0, "ms")
+        self.step_dur.setToolTip(f"Her yöndeki basamak süresi (yol {ST.ST_TRAVEL * 100:.0f} cm'yi aşarsa erken biter)")
         self.b_pause = QtWidgets.QPushButton("Duraklat")
         self.b_pause.setCheckable(True)
         self.b_pause.setToolTip("Yalnız simülasyon: fizik ve kontrol donar, telemetri son değerlerle sürer")
@@ -157,6 +170,11 @@ class LiveTab(QtWidgets.QWidget):
             kick_row.addWidget(w)
         kick_row.addStretch(1)
         btns.addLayout(kick_row, 6, 0, 1, 2)
+        step_row = QtWidgets.QHBoxLayout()
+        for w in (self.b_step, QtWidgets.QLabel("gerilim:"), self.step_V, QtWidgets.QLabel("süre:"), self.step_dur):
+            step_row.addWidget(w)
+        step_row.addStretch(1)
+        btns.addLayout(step_row, 7, 0, 1, 2)
         right.addLayout(btns)
 
         opts = QtWidgets.QHBoxLayout()
@@ -190,6 +208,9 @@ class LiveTab(QtWidgets.QWidget):
         right.addWidget(self.log, 1)
 
         self._stopped = False      # son mod komutu DURDUR muydu (IDLE "Durduruldu" gösterilir)
+        self._step_fast = False    # basamak testi için telemetri 500 Hz'e alındı mı
+        self._step_rate_dirty = False   # test sırasında bağlantı koptu: yeniden bağlanınca 200 Hz gönderilir
+        self._step_deadline = 0.0       # bu andan sonra step olayı gelmediyse 200 Hz'e dönülür
         self.b_home.clicked.connect(lambda: self.send_mode_cmd("home"))
         self.b_gyro_mix.clicked.connect(self._send_gyro_mix)
         self.b_calib.clicked.connect(lambda: state.send("calib"))
@@ -199,6 +220,7 @@ class LiveTab(QtWidgets.QWidget):
         self.b_estop.clicked.connect(self.estop)
         self.b_kick.clicked.connect(self.kick)
         self.b_friction.clicked.connect(self.measure_friction)
+        self.b_step.clicked.connect(self.step_test)
         self.b_pause.toggled.connect(self.toggle_pause)
         self.b_reset.clicked.connect(self.reset_sim)
         self.b_xref.clicked.connect(self.send_xref)
@@ -217,7 +239,15 @@ class LiveTab(QtWidgets.QWidget):
         if self.state.send("set_param", gyro_mix=v):
             self.state.gyro_mix = v
 
+    def _end_step_rate(self):
+        """Basamak testi bitti / reddedildi / iptal oldu: telemetriyi varsayılan hızına döndür (bir kez)."""
+        if self._step_fast:
+            self._step_fast = False
+            self.state.send("set_param", telemetry_hz=DEFAULT_TELEMETRY_HZ)
+
     def send_mode_cmd(self, cmd: str):
+        if cmd == "stop":
+            self._end_step_rate()
         # start reddedilebilir: kabul edilirse mod zaten IDLE'dan çıkar, "Durduruldu" burada silinmez
         if self.state.send(cmd) and cmd != "start":
             self._stopped = cmd == "stop"
@@ -230,6 +260,35 @@ class LiveTab(QtWidgets.QWidget):
             if ans != QtWidgets.QMessageBox.Yes:
                 return
         self.state.send("friction")
+
+    def step_test(self):
+        """Açık çevrim gerilim basamağı (sistem tanılama). Sonuç kayıttan çözümlenir; kayıt yoksa uyarılır."""
+        V, dur = self.step_V.value(), self.step_dur.value() / 1000
+        if self._step_fast:                     # test sürüyor: ikinci basış reddedilir, ret 200 Hz'e döndürmesin
+            self.append_log("Basamak testi zaten sürüyor (takıldıysa DURDUR).")
+            return
+        if self.state.recorder is None:
+            ans = QtWidgets.QMessageBox.question(
+                self, "Basamak testi", "Kayıt açık değil: testin verisi tanılama için saklanmayacak.\n\n"
+                "Yine de başlatılsın mı? (Hayır: önce ● Kaydı Başlat)")
+            if ans != QtWidgets.QMessageBox.Yes:
+                return
+        if self.state.real_device:
+            ans = QtWidgets.QMessageBox.question(
+                self, "Basamak testi", f"Motora açık çevrim {V:.1f} V uygulanacak: araba önce sağa, sonra sola "
+                f"en çok {ST.ST_TRAVEL * 100:.0f} cm gidecek. Ray boş olmalı, sarkaç aşağıda hareketsiz durmalı; "
+                "elinizi acil stop'ta tutun.\n\nBaşlatılsın mı?")
+            if ans != QtWidgets.QMessageBox.Yes:
+                return
+        # gerilim geçişleri kayıtta tam görünsün: test süresince 500 Hz telemetri. Test bitince, reddedilince,
+        # FAULT'ta ya da DURDUR'da 200 Hz'e döner (_end_step_rate)
+        if self.state.send("set_param", telemetry_hz=ST_TELEMETRY_HZ):
+            self._step_fast = True
+            # step olayı kaybolursa ya da cihaz teste hiç girmezse bayrak takılı kalmasın: testin en uzun süresi
+            # (iki yön × (dur + durma bekleme sınırı)) + pay sonra kendiliğinden 200 Hz'e dönülür (refresh)
+            self._step_deadline = time.monotonic() + 2 * (dur + ST.ST_SETTLE_TIMEOUT) + 2.0
+            if not self.state.send("step", V=V, dur=dur):
+                self._end_step_rate()
 
     def on_friction(self, data: dict):
         """Ölçüm sonucu: göster; onaylanırsa T_f'yi parametrelere yaz ve telafiyi cihaza gönder."""
@@ -321,6 +380,8 @@ class LiveTab(QtWidgets.QWidget):
 
     def handle_message(self, msg):
         if isinstance(msg, P.Ack):
+            if msg.cmd == "step" and not msg.ok:
+                self._end_step_rate()
             if not msg.ok:
                 self.append_log(f"✗ {msg.cmd}: {msg.msg}")
             elif msg.cmd not in ("set_param",):
@@ -329,6 +390,8 @@ class LiveTab(QtWidgets.QWidget):
             if msg.name == "friction":
                 self.on_friction(msg.data)
                 return
+            if msg.name in ("step", "fault", "boot"):   # basamak testi bitti/kesildi: telemetri varsayılan hızına
+                self._end_step_rate()
             if msg.name == "recorder_error":
                 self.append_log(f"!!! Kayıt durduruldu: {msg.data.get('msg')}")
                 self.b_rec.setChecked(False)
@@ -341,6 +404,9 @@ class LiveTab(QtWidgets.QWidget):
 
     # ------------------------------------------------------------ güncelleme (60 FPS)
     def refresh(self, reader):
+        if self._step_fast and time.monotonic() > self._step_deadline:
+            self.append_log("Basamak testi sonucu gelmedi: telemetri 200 Hz'e döndürüldü.")
+            self._end_step_rate()
         self.refresh_summary(reader)
         if reader is None:
             return
@@ -426,13 +492,19 @@ class LiveTab(QtWidgets.QWidget):
 
     def _on_conn(self, connected: bool):
         for b in (self.b_home, self.b_calib, self.b_push, self.b_start, self.b_stop, self.b_estop, self.b_xref,
-                  self.b_rec, self.b_friction):
+                  self.b_rec, self.b_friction, self.b_step):
             b.setEnabled(connected)
         reader = self.state.reader
         sim = connected and isinstance(getattr(reader, "transport", None), SimTransport)
         for w in (self.b_kick, self.kick_F, self.kick_dur, self.kick_at, self.b_pause, self.b_reset, self.th0):
             w.setEnabled(sim)
         self._stopped = False
+        if not connected and self._step_fast:
+            self._step_rate_dirty = True         # test sırasında koptu: cihaz resetlenmezse 500 Hz'de kalır
+        self._step_fast = False
+        if connected and self._step_rate_dirty:
+            self._step_rate_dirty = False
+            self.state.send("set_param", telemetry_hz=DEFAULT_TELEMETRY_HZ)
         self._set_paused(False)                  # yeni bağlantıda sanal cihaz duraklatılmamış başlar
         if not connected:
             if self.b_rec.isChecked():

@@ -194,6 +194,20 @@ static const float FR_SWING_MAX = 0.3f;               // sarkaç aşağıdan bu 
 static const float FR_STILL_DTH = 0.3f;               // başlarken sarkaç açısal hızı sınırı [rad/s]
 static const float FR_STILL_DX = 0.01f;               // başlarken araba hızı sınırı [m/s]
 
+// açık çevrim gerilim basamağı testi (sistem tanılama) — pendulum_lab/control/step_test.py ile AYNI (test denetler)
+static const float ST_V_MIN = 0.5f;                   // basamak gerilimi aralığı [V] (ayrıca u_max)
+static const float ST_V_MAX = 6.0f;
+static const float ST_DUR_MIN = 0.05f;                // basamak süresi aralığı [s]
+static const float ST_DUR_MAX = 1.0f;
+static const float ST_TRAVEL = 0.12f;                 // yön başına yol sınırı [m]
+static const float ST_X_MARGIN = 0.08f;               // başlarken ray ucuna ST_TRAVEL + bu kadar uzaklık [m]
+static const float ST_SETTLE = 0.3f;                  // yön değiştirmeden / bitirmeden önce durma süresi [s]
+static const float ST_STILL_DIST = 0.002f;            // [m]
+static const float ST_SETTLE_TIMEOUT = 3.0f;          // [s]
+static const float ST_SWING_MAX = 0.6f;               // sarkaç aşağıdan bu kadar saparsa iptal [rad]
+static const float ST_STILL_DTH = 0.3f;               // başlarken sarkaç açısal hızı sınırı [rad/s]
+static const float ST_STILL_DX = 0.01f;               // başlarken araba hızı sınırı [m/s]
+
 // ============================================================ set_param TABLOSU
 // pendulum_lab/comm/protocol.py::SET_PARAM_LIMITS ile AYNI olmalı (test bunu denetler).
 struct ParamLimit { const char *key; float lo, hi; };
@@ -218,8 +232,8 @@ static const ParamLimit PARAM_LIMITS[] = {
 };
 
 // ============================================================ MODLAR (Python Mode ile aynı adlar)
-enum Mode : uint8_t { IDLE, HOMING, WAIT, SWING_UP, BALANCE, FAULT, FRICTION };
-static const char *MODE_NAMES[] = {"IDLE", "HOMING", "WAIT", "SWING_UP", "BALANCE", "FAULT", "FRICTION"};
+enum Mode : uint8_t { IDLE, HOMING, WAIT, SWING_UP, BALANCE, FAULT, FRICTION, STEP };
+static const char *MODE_NAMES[] = {"IDLE", "HOMING", "WAIT", "SWING_UP", "BALANCE", "FAULT", "FRICTION", "STEP"};
 
 // ============================================================ PAYLAŞILAN DURUM (her erişim mux içinde)
 struct Shared {
@@ -234,16 +248,18 @@ struct Shared {
   float su_kE, su_amax, su_kx, su_kv, su_akick, su_eratio; bool swingup_on;
   float fc_volt;                                     // sürtünme telafisi [V] (set_param fc_volt)
   float Ki, lqi_ulim;                                // LQI integral kazancı (set_gain "Ki"; 0 = LQR) ve |Ki·z| sınırı [V]
-  bool req_start, req_stop, req_estop, req_home, req_calib, req_friction;
+  bool req_start, req_stop, req_estop, req_home, req_calib, req_friction, req_step;
+  float step_V, step_dur;                            // basamak testi istenen gerilim [V] ve süre [s]
   uint32_t last_rx_ms;                               // son komut satırının geldiği an (bağlantı bekçisi)
   // olaylar (kontrol üretir, iletişim gönderir)
-  bool ev_homed, ev_fault, ev_limitL, ev_limitR, ev_calib, ev_friction;
+  bool ev_homed, ev_fault, ev_limitL, ev_limitR, ev_calib, ev_friction, ev_step;
   bool ev_hardL, ev_hardR, ev_mismatchL, ev_mismatchR;   // END_SENSORS 2: mikro switch ve tutarsızlık olayları
   float gyro_mix;                                    // MPU6050 karışımı γ (set_param gyro_mix)
   float gy, tel_gy, gyro_bias; bool mpu_ok, ev_gyro_fail;   // USE_MPU6050: son ölçüm [rad/s], telemetri örneği, bias, durum, olay
   uint32_t i2c_us;                                   // USE_MPU6050: AS5600 + MPU okuma süresi [µs] (en büyük)
   bool hardL, hardR;                                 // mikro switch şu an basılı mı (komut reddi için, her adımda)
   bool fr_ok; const char *fr_reason; float fr_v_pos, fr_v_neg, fr_v_c, fr_slope;   // sürtünme ölçümü sonucu
+  bool st_ok; const char *st_reason; float st_V, st_dur;                           // basamak testi sonucu
   const char *fault_reason;
 };
 static Shared S;
@@ -505,6 +521,37 @@ struct FrictionTest {
   }
 };
 
+// ============================================================ BASAMAK TESTİ (control/step_test.py::StepTest ile aynı)
+// +V dur saniye (ya da ST_TRAVEL) → 0 V (sürücü açık, zıt EMK frenler) araba durana kadar → −V aynı → bitti.
+struct StepTest {
+  int dir = 1, phase = 0;                              // phase: 0 sürüş, 1 durma bekleme
+  bool ok = false;
+  const char *reason = nullptr;
+  float V = 0, dur = 0, t = 0, x0 = 0, w_t = 0, w_x0 = 0;
+
+  void reset(float x, float v, float d) { dir = 1; ok = false; reason = nullptr; V = v; dur = d; begin(x); }
+  void begin(float x) { phase = 0; t = 0; x0 = x; }
+  void window(float x) { w_t = 0; w_x0 = x; }
+  bool fail(const char *r, float &u) { ok = false; reason = r; u = 0; return true; }
+  // bir kontrol adımı; test bitince true döner (sonuç ok/reason alanlarında)
+  bool step(float x, float th, float dt, float &u) {
+    if (fabsf(PI - fabsf(wrapAngle(th))) > ST_SWING_MAX) return fail(FR_ERR_SWING, u);
+    t += dt;
+    if (phase == 0) {
+      if (t > dur + 1e-6f || fabsf(x - x0) > ST_TRAVEL) { phase = 1; t = 0; window(x); u = 0; return false; }
+      u = dir * V; return false;
+    }
+    w_t += dt; u = 0;
+    if (fabsf(x - w_x0) > ST_STILL_DIST) window(x);
+    else if (w_t >= ST_SETTLE) {
+      if (dir < 0) { ok = true; return true; }
+      dir = -1; begin(x); return false;
+    }
+    if (t > ST_SETTLE_TIMEOUT) return fail(FR_ERR_SETTLE, u);
+    return false;
+  }
+};
+
 static Mode raiseFault(Mode m, const char *reason) {
   if (m != FAULT) {
     portENTER_CRITICAL(&mux); S.ev_fault = true; S.fault_reason = reason; portEXIT_CRITICAL(&mux);
@@ -535,6 +582,7 @@ void ctrlTask(void *) {
   float home_sat = 0;                                  // homing'de gerilimin doyumda kaldığı süre [s]
   float lqi_z = 0, lqi_ki_prev = LQR_KI_INIT;          // LQI integratörü z = Σ dt·(x − x_ref) ve son Ki
   FrictionTest fr;
+  StepTest st;
   bool limL_prev = false, limR_prev = false, hardL_prev = false, hardR_prev = false;
   // uç sensörü parazit filtresi: hem etkinleşme hem bırakma LIM_DEBOUNCE art arda okuma ister (DebouncedInput)
   DebouncedInput fL, fR;
@@ -596,7 +644,7 @@ void ctrlTask(void *) {
     Shared p;
     portENTER_CRITICAL(&mux);
     p = S;
-    S.req_start = S.req_stop = S.req_estop = S.req_home = S.req_calib = S.req_friction = false;
+    S.req_start = S.req_stop = S.req_estop = S.req_home = S.req_calib = S.req_friction = S.req_step = false;
     portEXIT_CRITICAL(&mux);
 
     // sıra önemli: estop EN SON işlenir ve her şeyi ezer
@@ -633,9 +681,10 @@ void ctrlTask(void *) {
       portENTER_CRITICAL(&mux); S.angle_ok = angle_ok; S.ev_calib = true; portEXIT_CRITICAL(&mux);
     }
     if (p.req_friction && mode == IDLE && homed) { mode = FRICTION; fr.reset(); }
+    if (p.req_step && mode == IDLE && homed) { mode = STEP; st.reset(p.lx, p.step_V, p.step_dur); }
     if (p.req_stop) { mode = IDLE; home_phase = 0; }
     fc_N = p.fc_volt * MOTOR_ALPHA;
-    if ((mode == HOMING || mode == SWING_UP || mode == WAIT || mode == BALANCE || mode == FRICTION)
+    if ((mode == HOMING || mode == SWING_UP || mode == WAIT || mode == BALANCE || mode == FRICTION || mode == STEP)
         && millis() - p.last_rx_ms > LINK_TIMEOUT_MS) mode = raiseFault(mode, "link");   // PC sustu: USB koptu / arayüz çöktü
     if (p.req_estop) mode = raiseFault(mode, "estop");
 
@@ -739,6 +788,16 @@ void ctrlTask(void *) {
         portENTER_CRITICAL(&mux);
         S.ev_friction = true; S.fr_ok = fr.ok; S.fr_reason = fr.reason;
         S.fr_v_pos = fr.v_pos; S.fr_v_neg = fr.v_neg; S.fr_v_c = fr.v_c; S.fr_slope = fr.slope;
+        portEXIT_CRITICAL(&mux);
+      }
+    } else if (mode == STEP) {                       // FRICTION ile aynı korumalar
+      if (hardL || hardR)                            mode = raiseFault(mode, "hard_limit");
+      else if (limL || limR)                         mode = raiseFault(mode, "limit");
+      else if (fabsf(x) > RAIL_HALF_M - SOFT_MARGIN) mode = raiseFault(mode, "rail");
+      else if (st.step(x, th, dt, u)) {
+        mode = IDLE;
+        portENTER_CRITICAL(&mux);
+        S.ev_step = true; S.st_ok = st.ok; S.st_reason = st.reason; S.st_V = st.V; S.st_dur = st.dur;
         portEXIT_CRITICAL(&mux);
       }
     } else if (mode == SWING_UP || mode == BALANCE || mode == WAIT) {
@@ -860,11 +919,11 @@ static void handleCommand(const char *line) {
   if (deserializeJson(d, line)) { sendAck("?", false, "json"); return; }
   const char *cmd = d["cmd"] | "";
   Shared s; portENTER_CRITICAL(&mux); s = S; portEXIT_CRITICAL(&mux);
-  bool moves = !strcmp(cmd, "start") || !strcmp(cmd, "home") || !strcmp(cmd, "friction");
+  bool moves = !strcmp(cmd, "start") || !strcmp(cmd, "home") || !strcmp(cmd, "friction") || !strcmp(cmd, "step");
   // açılış kalibrasyonu (~1.1 s, MPU6050 ile ~1.4 s) bitmeden kontrol döngüsü çalışmıyor, uç sensörleri henüz okunmadı
   if (moves && !s.calib_done) { sendAck(cmd, false, "açılış kalibrasyonu sürüyor: biraz bekleyin"); return; }
   // END_SENSORS 2: mikro switch basılıyken hareket başlatan komutlar her modda reddedilir (mock_device ile aynı)
-  if ((s.hardL || s.hardR) && (!strcmp(cmd, "start") || !strcmp(cmd, "home") || !strcmp(cmd, "friction"))) {
+  if ((s.hardL || s.hardR) && moves) {
     sendAck(cmd, false, s.hardL ? "sol mikro switch basılı: arabayı elle uçtan uzaklaştırın"
                                 : "sağ mikro switch basılı: arabayı elle uçtan uzaklaştırın");
     return;
@@ -920,6 +979,23 @@ static void handleCommand(const char *line) {
     }
     SET_SHARED(req_friction, true); sendAck("friction", true); return;
   }
+  if (!strcmp(cmd, "step")) {                          // control/step_test.py (check_args, start_block_reason) ile aynı
+    float V = d["V"].is<float>() ? d["V"].as<float>() : NAN;
+    float dur = d["dur"].is<float>() ? d["dur"].as<float>() : NAN;
+    if (!(V >= ST_V_MIN && V <= ST_V_MAX))       { sendAck("step", false, "V aralık dışı [0.5, 6.0] V"); return; }
+    if (V > s.u_max)                             { sendAck("step", false, "V, u_max'ı aşamaz"); return; }
+    if (!(dur >= ST_DUR_MIN && dur <= ST_DUR_MAX)) { sendAck("step", false, "dur aralık dışı [0.05, 1.0] s"); return; }
+    if (!s.homed)          { sendAck("step", false, "önce home (kalibrasyon) yapılmalı"); return; }
+    if (!s.angle_ok)       { sendAck("step", false, "açı kalibrasyonu başarısız: sarkacı aşağıda sabit tutup calib gönderin"); return; }
+    if (s.mode != IDLE)    { sendAck("step", false, "yalnız IDLE modunda"); return; }
+    if (fabsf(s.lx) > RAIL_HALF_M - ST_TRAVEL - ST_X_MARGIN) { sendAck("step", false, "araba ortada değil: önce KALİBRE ET"); return; }
+    if (fabsf(s.ldx) > ST_STILL_DX) { sendAck("step", false, "araba hareket ediyor: durmasını bekleyin"); return; }
+    if (fabsf(PI - fabsf(wrapAngle(s.lth))) > ST_SWING_MAX || fabsf(s.ldth) > ST_STILL_DTH) {
+      sendAck("step", false, "sarkaç aşağıda ve hareketsiz olmalı"); return;
+    }
+    portENTER_CRITICAL(&mux); S.step_V = V; S.step_dur = dur; S.req_step = true; portEXIT_CRITICAL(&mux);
+    sendAck("step", true); return;
+  }
   if (!strcmp(cmd, "home")) {
     if (s.mode != IDLE && s.mode != FAULT) { sendAck("home", false, "önce stop"); return; }
 #if !END_SENSORS
@@ -953,7 +1029,7 @@ void commTask(void *) {
     }
     Shared s;
     portENTER_CRITICAL(&mux);
-    s = S; S.ev_homed = S.ev_fault = S.ev_limitL = S.ev_limitR = S.ev_calib = S.ev_friction = false;
+    s = S; S.ev_homed = S.ev_fault = S.ev_limitL = S.ev_limitR = S.ev_calib = S.ev_friction = S.ev_step = false;
     S.ev_hardL = S.ev_hardR = S.ev_mismatchL = S.ev_mismatchR = false; S.ev_gyro_fail = false;
     portEXIT_CRITICAL(&mux);
 #if END_SENSORS == 2
@@ -982,6 +1058,10 @@ void commTask(void *) {
       if (s.fr_ok) Serial.printf("{\"evt\":\"friction\",\"ok\":true,\"v_pos\":%.4f,\"v_neg\":%.4f,\"v_c\":%.4f,\"slope\":%.4f}\n",
                                  s.fr_v_pos, s.fr_v_neg, s.fr_v_c, s.fr_slope);
       else         Serial.printf("{\"evt\":\"friction\",\"ok\":false,\"reason\":\"%s\"}\n", s.fr_reason ? s.fr_reason : "?");
+    }
+    if (s.ev_step) {
+      if (s.st_ok) Serial.printf("{\"evt\":\"step\",\"ok\":true,\"V\":%.3f,\"dur\":%.3f}\n", s.st_V, s.st_dur);
+      else         Serial.printf("{\"evt\":\"step\",\"ok\":false,\"reason\":\"%s\"}\n", s.st_reason ? s.st_reason : "?");
     }
     if (s.tel_valid && s.n != last_n) {                 // yeni telemetri (açılıştaki boş yapı gönderilmez)
       last_n = s.n;

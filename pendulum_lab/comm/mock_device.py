@@ -19,6 +19,7 @@
   okumaları bozar: MPU_FAIL_LIMIT okumadan sonra FAULT YOK, karışım 0'a düşer, {"evt":"gyro","ok":false} bir kez
 - "friction": sürtünme ölçümü (control/friction.py). Ölçülen telafi (set_param fc_volt) yalnız
   kontrolcünün modelini (sup.p) değiştirir; fiziği (self.p) değiştirmez
+- "step": açık çevrim gerilim basamağı testi (control/step_test.py; sistem tanılama), FRICTION ile aynı korumalar
 
 Arayüz ve okuyucu, gerçek kart gelmeden bu cihazla uçtan uca geliştirilir/test edilir.
 """
@@ -35,6 +36,7 @@ import numpy as np
 import copy
 
 from ..control import friction as FR
+from ..control import step_test as ST
 from ..control.lqr import design_lqr
 from ..control.supervisor import Mode, Supervisor
 from ..filters import KalmanFilter, VelocityEstimator
@@ -46,7 +48,8 @@ from . import protocol as P
 DEFAULT_Q = (10.0, 1.0, 100.0, 1.0)
 DEFAULT_R = 0.1
 # bağlantı bekçisinin izlediği modlar (motor hareket ettirilirken); firmware'deki linkWatched() ile aynı
-LINK_WATCH_MODES = (Mode.HOMING, Mode.SWING_UP, Mode.WAIT, Mode.BALANCE, Mode.FRICTION)
+LINK_WATCH_MODES = (Mode.HOMING, Mode.SWING_UP, Mode.WAIT, Mode.BALANCE, Mode.FRICTION, Mode.STEP)
+MOVE_CMDS = ("start", "home", "friction", "step")   # mikro switch basılıyken her modda reddedilen komutlar
 HOME_SPEED = 0.10        # [m/s]
 HOME_TIMEOUT = 20.0      # [s]
 HOME_KP = 20.0           # homing hız döngüsü oransal kazancı [1/s]
@@ -135,6 +138,7 @@ class MockDevice:
         self.paused = False                       # yalnız simülasyon: fizik ve kontrol donuk
         self._last_tel: tuple | None = None       # duraklatmada tekrar gönderilen son ölçüm (x, ẋ, θ, θ̇, u)
         self._friction: FR.FrictionTest | None = None
+        self._step_test: ST.StepTest | None = None
         self._s_hat = [0.0, 0.0, math.pi, 0.0]    # son ölçülen/kestirilen durum (komut kabul kuralları için)
 
     # ------------------------------------------------------------ yaşam döngüsü
@@ -240,7 +244,7 @@ class MockDevice:
                 self._apply_param(key, float(val))
             return P.encode_ack("set_param")
         hard = self._hard_side()
-        if hard and cmd in ("start", "home", "friction"):   # mikro switch basılı: her modda reddedilir
+        if hard and cmd in MOVE_CMDS:                       # mikro switch basılı: her modda reddedilir
             side = "sol" if hard == "L" else "sağ"
             return P.encode_ack(cmd, False, f"{side} mikro switch basılı: arabayı elle uçtan uzaklaştırın")
         if cmd == "home":
@@ -289,6 +293,22 @@ class MockDevice:
                 return P.encode_ack("friction", False, blocked)
             sup.mode, self._friction = Mode.FRICTION, FR.FrictionTest(self._s_hat[0])
             return P.encode_ack("friction")
+        if cmd == "step":                     # firmware ile aynı sıra: alanlar, homed, mod, durum
+            # firmware is<float>() ister: metin, null, bool → NaN → aralık dışı
+            num = lambda v: float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else math.nan  # noqa: E731
+            V, dur = num(a.get("V")), num(a.get("dur"))
+            err = ST.check_args(V, dur, self.p.u_max)
+            if err:
+                return P.encode_ack("step", False, err)
+            if not self.homed:
+                return P.encode_ack("step", False, "önce home (kalibrasyon) yapılmalı")
+            if mode != Mode.IDLE:
+                return P.encode_ack("step", False, "yalnız IDLE modunda")
+            blocked = ST.start_block_reason(self.p, *self._s_hat)
+            if blocked:
+                return P.encode_ack("step", False, blocked)
+            sup.mode, self._step_test = Mode.STEP, ST.StepTest(self._s_hat[0], V, dur)
+            return P.encode_ack("step")
         if cmd == "stop":
             sup.stop()
             self._home_phase = 0
@@ -535,6 +555,8 @@ class MockDevice:
             u = self._homing_input(s_hat)
         elif sup.mode == Mode.FRICTION:
             u = self._friction_input(s_hat)
+        elif sup.mode == Mode.STEP:
+            u = self._step_input(s_hat)
         elif not self.homed:
             u = 0.0                           # kalibrasyonsuz konum güvenilmez → yalnız IDLE/FAULT
         else:
@@ -576,6 +598,17 @@ class MockDevice:
             self._emit(P.encode_event("friction", **result))
         return max(-p.u_max, min(p.u_max, u))
 
+    def _step_input(self, s_hat) -> float:
+        p = self.p
+        if abs(s_hat[0]) > p.rail_half - self.sup.soft_margin:
+            self._fault("rail")
+            return 0.0
+        u, result = self._step_test.step(*s_hat, self.Ts)
+        if result is not None:
+            self.sup.mode, self._step_test = Mode.IDLE, None
+            self._emit(P.encode_event("step", **result))
+        return max(-p.u_max, min(p.u_max, u))
+
     def _paused_step(self):
         """Duraklatılmışken: fizik, sensör ve kontrol donar; saat ve telemetri (son değerlerle) sürer."""
         if self.sup.mode == Mode.HOMING:
@@ -606,7 +639,7 @@ class MockDevice:
         etkinleşme kenarında; çalışma modunda FAULT (mikro switch önce)."""
         if self.end_sensors == 0:                 # sensör yok: yalnız mekanik durdurucu
             return
-        run = self.sup.mode in (Mode.SWING_UP, Mode.WAIT, Mode.BALANCE, Mode.FRICTION)
+        run = self.sup.mode in (Mode.SWING_UP, Mode.WAIT, Mode.BALANCE, Mode.FRICTION, Mode.STEP)
         for side in ("L", "R"):
             ref = self._at(side, self._ref_from_end())      # takılı sensör (stuck_*) olay üretmez, homing'i etkiler
             hard = self._hard(side) and self.stuck_hard != side

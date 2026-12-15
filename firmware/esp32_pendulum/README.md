@@ -93,7 +93,7 @@ Varsayılan `END_SENSORS 1`. Sensörler henüz takılmamışken kartı denemek g
 ## Güvenlik davranışları (inceleme sonrası eklendi)
 | Durum | Davranış |
 |---|---|
-| Hareketli modda (HOMING/SWING_UP/WAIT/BALANCE/FRICTION) 1 s boyunca PC'den satır gelmedi (USB koptu, arayüz çöktü) | FAULT `link`, motor kesilir. Arayüz bağlıyken 0.25 s'de bir `{"cmd":"hb"}` gönderir (`LINK_TIMEOUT_MS`, protokol.md §4) |
+| Hareketli modda (HOMING/SWING_UP/WAIT/BALANCE/FRICTION/STEP) 1 s boyunca PC'den satır gelmedi (USB koptu, arayüz çöktü) | FAULT `link`, motor kesilir. Arayüz bağlıyken 0.25 s'de bir `{"cmd":"hb"}` gönderir (`LINK_TIMEOUT_MS`, protokol.md §4) |
 | Uç sensöründe tek bir parazitli okuma | Dikkate alınmaz: art arda `LIM_DEBOUNCE` = 3 okuma (6 ms) basılıysa basılı, 3 okuma boşsa bırakılmış sayılır (iki yönlü filtre; tek boş okuma homing'in geri çekilme fazını şaşırtmaz) |
 | Yeni `home` başladı | Önceki kalibrasyon geçersiz; homing yarıda `stop` edilirse `start` reddedilir |
 | Homing'de sağ switch'e basıldı | FAULT `homing_wrong_side` (motor veya enkoder yönü ters; ya da sağ sensör kablosu kopuk/sürekli basılı) |
@@ -103,7 +103,7 @@ Varsayılan `END_SENSORS 1`. Sensörler henüz takılmamışken kartı denemek g
 | Homing başlarken sol switch zaten basılı | `END_SENSORS 1`: hemen sıfırlanır (switch ray sonunda, seviyesine bakılır). `END_SENSORS 2`: sol optik zaten etkinse araba optik ile uç arasında, sıfır 3 cm'ye kadar kayardı: araba önce sağa çekilip optiği bırakır, `HOME_BACKOFF_M` (1 cm) daha gider, sonra kenara yeniden yaklaşıp sıfırı kenardan alır. Geri çekilirken 5 cm'de optik bırakmazsa `homing_switch` |
 | `END_SENSORS 2`: çalışırken optik / mikro switch | FAULT `limit` / `hard_limit` (mikro switch önceliklidir) |
 | `END_SENSORS 2`: homing'de mikro switch | FAULT `homing_overrun` (optik görmedi) |
-| `END_SENSORS 2`: mikro switch basılı | `start`, `home`, `friction` her modda reddedilir; arabayı elle uçtan uzaklaştırın |
+| `END_SENSORS 2`: mikro switch basılı | `start`, `home`, `friction`, `step` her modda reddedilir; arabayı elle uçtan uzaklaştırın |
 | `END_SENSORS 2`: mikro switch basıldı, aynı taraftaki optik görmüyor | `sensor_mismatch` olayı (arayüzde uyarı) |
 | Yalnız `END_SENSORS 0`: `home` gelirken araba hareket ediyor | `home` reddedilir; araba durunca tekrar |
 | AS5600 art arda 3 kez okunamadı | FAULT `sensor`; I2C zaman aşımı 2 ms (döngü takılmaz) |
@@ -119,6 +119,7 @@ Varsayılan `END_SENSORS 1`. Sensörler henüz takılmamışken kartı denemek g
 | `ctrlTask` mod makinesi | `pendulum_lab/control/supervisor.py` |
 | `swingUpAccel` | `pendulum_lab/control/swingup.py` |
 | `FrictionTest`, `friction` komutu (sürtünme ölçümü) | `pendulum_lab/control/friction.py`, `mock_device.py` (test: `test_firmware_friction_matches_python`) |
+| `StepTest`, `step` komutu (açık çevrim basamak, sistem tanılama) | `pendulum_lab/control/step_test.py`, `mock_device.py` (test: `test_sysid.py::test_firmware_step_matches_python`) |
 | `accelToVolt` (Coulomb telafisi dahil) | `pendulum_lab/model/dynamics.py::accel_to_input`, `coulomb_compensation` (test: `test_firmware_coulomb_compensation_matches_python`) |
 | `VelEst` (25 Hz) | `pendulum_lab/filters.py::VelocityEstimator` |
 | `KalmanEst` (dik bölgede, `USE_KALMAN 1`; `0` ile kapatılır) | `pendulum_lab/filters.py::KalmanFilter`, `design_kalman` (test: `test_firmware_kalman_matches_python`) |
