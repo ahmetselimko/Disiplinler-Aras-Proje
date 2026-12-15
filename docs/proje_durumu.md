@@ -98,6 +98,16 @@ Toplantı notları ve tahtadaki plana göre:
 * **Ray uzunluğu** 60 grubun hiçbirinde sağlamlığı ya da kalkan koşu sayısını değiştirmedi (yalnız iki grupta başarısızlığın biçimi değişti: ray ucuna çarpma ↔ düşüp yeniden kalkma); kalkan koşularda araba en fazla 0.34 m gitti: mevcut swing-up kazançlarıyla ±0.40 m yetiyor.
 * Varsayılanlar (eşikler #11, `rail_half`) değiştirilmedi; karar iki ekibin.
 
+### Kabul kriterleri (06.12.2026)
+[`kabul_kriterleri.md`](kabul_kriterleri.md): 13 ölçülebilir kriter (AC-1 … AC-12, AC-2 iki kademeli), her biri eşik, gerekçe, doğrulama yöntemi ve durumla. Sim/sanal ESP32 ile doğrulananların testi `tests/test_kabul_kriterleri.py` (~20 s). Geçenler: dengede \|θ\| ≤ 2°, \|x\| ≤ 0.15 m, aşağıdan kalkış ≤ 6 s, 0.5 N dürtmeden 1 s'de toparlanma, ray payı, bağlantı kopunca ≤ 1 s'de FAULT, acil stop, m ve l ±%5, homing < 3 mm. **Geçmeyen hedef:** dengede \|x\| ≤ 5 cm (AC-2b, `xfail`): 3 N Coulomb sürtünmesi LQR'da telafi edilmediğinden araba ≈ 0.13 m'de kalıyor. AC-10…12 (zamanlama, sensör arızası, model doğrulama) donanım planı olarak tabloda.
+
+| Denetim turu | Bulgu | Sonuç |
+|---|---|---|
+| 1 (06.12.2026) | 2 önemli: izlenebilirlik testi §3 donanım tablosunu §1 sanıyordu (çoğu AC denetlenmiyordu, mutasyonla gösterildi); eşik denetimi ifadeyi belgenin herhangi bir yerinde arıyordu. 1 küçük: AC-9 ölçütü dolambaçlı. 4 belge: AC-11 (firmware IDLE'da sensör FAULT'u vermez, mıknatıs çalışırken denetlenmiyor), AC-3 "gürültü" iddiası, AC-8'de I sabit, süre | Hepsi düzeltildi: yalnız §1 ayrıştırılıyor, sütun sayısı/yöntem/ters yön (her `test_ac*` belgede) denetleniyor, eşikler kendi satırında aranıyor; 5 mutasyonun hepsi yakalanıyor |
+| 2 (06.12.2026) | 1. tur düzeltmeleri 25 mutasyonla doğrulandı, ölçülen sayılar yeniden üretildi. 2 küçük: AC-5/AC-7 ve "FAULT yok", "u = 0" ifadeleri eşik denetiminde yoktu; "Koşullar" paragrafı (Q, R, Ts, 15°/30°, E_ratio, ray, pay) koda bağlı değildi | Eklendi: AC-1/4/5/6/7 ifadeleri satırında, `test_doc_conditions_match_code` kod varsayılanlarıyla karşılaştırıyor |
+| 3 (06.12.2026) | 1 önemli (yanlış geçme): AC-4 testi dürtme hiç uygulanmasa da geçiyordu (sarkaç ±2° dışına çıkmayınca süre negatif); 1 küçük: başlangıç açıları (5°, 180°) belgeye bağlı değildi | Dürtmenin ±2° dışına çıkardığı şart (F = 0 mutasyonu artık düşüyor); başlangıç açıları sabit ve satırında aranıyor |
+| 4 (06.12.2026) | Düzeltmeler doğrulandı; K, link_timeout, homing referansı ve m/l mutasyonlarında testler düşüyor. **Yeni bulgu yok.** Tek düşük gözlem: AC-5 sanal ESP32 testi sınırı cihazın kendi payından okuyor ve `limit` nedenini de kabul ediyordu | Sabit pay (0.03 m) ve yalnız `rail` nedeni |
+
 ## 4. Bağımsız kod incelemesi
 
 Kod, yazandan bağımsız bir yapay zekâ ajanına inceletildi. Ajan fizik denklemlerini kendisi türetip karşılaştırdı, testleri çalıştırdı ve şüphelendiği hataları küçük betiklerle doğruladı.
