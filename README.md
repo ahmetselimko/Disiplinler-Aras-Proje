@@ -1,90 +1,129 @@
-# Ters Sarkaç — Bilgisayar Mühendisliği Kısmı
+# Inverted Pendulum — Control, Simulation & Hardware Telemetry UI
 
-[![Testler](https://github.com/ahmetselimko/Disiplinler-Aras-Proje/actions/workflows/test.yml/badge.svg)](https://github.com/ahmetselimko/Disiplinler-Aras-Proje/actions/workflows/test.yml)
+[![Tests](https://github.com/ahmetselimko/Disiplinler-Aras-Proje/actions/workflows/test.yml/badge.svg)](https://github.com/ahmetselimko/Disiplinler-Aras-Proje/actions/workflows/test.yml)
 
-![Arayüz: bağlan → kalibre et → swing-up → LQR ile denge → dürtme](docs/media/demo.gif)
+![Interface: connect → home → swing-up → LQR balance → push](docs/media/demo.gif)
 
-🎬 Tam tanıtım videosu: [docs/media/demo.webm](docs/media/demo.webm) · 📖 Ekran görüntülü anlatım: [docs/kullanim_kilavuzu.md](docs/kullanim_kilavuzu.md)
+🎬 Full walkthrough video: [docs/media/demo.webm](docs/media/demo.webm) · 📖 Detailed guide (TR): [docs/kullanim_kilavuzu.md](docs/kullanim_kilavuzu.md)
 
-Mekatronik + Bilgisayar disiplinlerarası ters sarkaç projesinin yazılım tarafı:
+Software, control-design, simulation, and real-time hardware telemetry suite for the **ENG401 Interdisciplinary Inverted Pendulum on a Cart** project (Mechatronics + Computer Engineering):
 
-* **`pendulum_lab/`**: Matlab'in yerine geçen Python kütüphanesi. Modelleme, doğrusallaştırma, LQR, enerji bazlı swing-up, mod geçişi, simülasyon, filtreler (türev filtresi + Kalman), seri haberleşme, kayıt ve kayıt oynatma, Matlab modeliyle uyumluluk.
-* **`gui/` + `main.py`**: Canlı izleme ve kontrol arayüzü (PyQt5 + PyQtGraph).
-* **Sanal ESP32**: donanım gelmeden arayüzün uçtan uca çalıştırılabilmesi için.
-* **`firmware/esp32_pendulum/`**: ESP32 kodu (aynı kontrol mantığı). GitHub Actions'ta iki kart (ESP32-S3, klasik ESP32) × iki core sürümüyle hatasız derleniyor; **kartta henüz denenmedi**.
-* **`matlab/`**: mekatronik ekibinin Matlab/Simulink dosyaları (`cart_pendulum_lqr.m`, `cart_pendulum_application.m`, `cart_pendulum_lqr_sim.slx`). Model Python kütüphanesiyle aynıdır; θ işareti de aynı (sola yatınca pozitif, #50); bkz. [matlab/README.md](matlab/README.md).
-* **`docs/`**: protokol, mimari, parametre tablosu, Matlab karşılıkları, kullanım kılavuzu, görev katkı belgeleri.
+* **`pendulum_lab/`**: Self-contained Python modeling and control library (replaces MATLAB for design and verification). Nonlinear dynamics, analytical linearization, continuous/discrete LQR & LQI (integral cart-position tracking), energy-based swing-up with hysteresis switching, steady-state Kalman filter & derivative filtering, system identification, sensitivity analysis, controller comparison (LQR / LQI / Pole Placement / Cascaded PID), MATLAB compatibility, serial protocols, and CSV/TXT recording & replay.
+* **`gui/` + `main.py`**: Real-time 60 FPS desktop interface (PyQt5 + PyQtGraph) with an English UI, customizable/extensible multi-axis plots (including dual-axis Velocity `θ̇ & ẋ` and custom X–Y plot builder), an in-app 4-tab Guide & 6-step Interactive Tour, smart ESP32 USB-UART port detection, and support for **both** the Mechatronics Real Rig (`SwingUp_LQR_Final_log.ino`) and the Reference JSON ESP32 firmware.
+* **Virtual ESP32 (`MockDevice`)**: Built-in hardware-in-the-loop simulator so the entire UI can be operated end-to-end without physical hardware connected.
+* **`firmware/esp32_pendulum/`**: Reference JSON/500 Hz ESP32 firmware matching the Python control loop (compiled continuously in GitHub Actions for ESP32-S3 and classic ESP32 across two Arduino-ESP32 core versions).
+* **`matlab/`**: Mechatronics team MATLAB/Simulink reference files (`cart_pendulum_lqr.m`, `cart_pendulum_application.m`, `cart_pendulum_lqr_sim.slx`), cross-verified against `pendulum_lab`.
+* **`docs/`**: Protocol specification, architecture notes, parameter tables, sensitivity & swing-up decision studies, controller comparisons, acceptance criteria, and system identification guides.
 
-Ne yapıldı, mekatronik ekipte neler bekleniyor, artılar/eksiler ve yapılacaklar için bkz. **[docs/proje_durumu.md](docs/proje_durumu.md)**. Güncel görevler: **[Görevler](https://github.com/ahmetselimko/Disiplinler-Aras-Proje/issues)** · **[Pano](https://github.com/users/ahmetselimko/projects/4)**.
+**Sign Conventions:** `θ = 0` is upright; `θ > 0` leans **LEFT** (CCW); `x > 0` moves the cart **RIGHT**. Both Python, MATLAB, and the Real Rig firmware share this convention.
 
-Toplantı kararlarıyla uyumludur: kontrolcü LQR (θ = 0 dikte doğrusallaştırma). |θ| > 15° iken enerji bazlı swing-up çalışır, histerezisli yazılımsal geçiş yapılır. Mikrodenetleyici ESP32, açı sensörü manyetik enkoder (AS5600), veri formatı JSON.
+---
 
-## Kurulum
+## Quick Start
+
+### Option 1: One-Click Launch (Windows)
+Extract the package (or clone the repository) and double-click:
+```bat
+launch_app.bat
+```
+The launcher checks for Python 3.10+, installs any missing dependencies from `requirements.txt` automatically, and opens the GUI.
+
+### Option 2: Command Line (Windows / Linux / macOS)
+Requires **Python 3.10+** (tested on Python 3.12).
 ```bash
 python -m pip install -r requirements.txt
-```
-Python 3.10+ gerekir (3.12 ile test edildi).
-
-## Çalıştırma
-```bash
 python main.py
 ```
-1. Port olarak **★ Sanal ESP32 (simülasyon)** seçili gelir → **Bağlan**.
-2. **KALİBRE ET (Homing)** → araba sola gider, limit switch'e dokunur, ortaya döner.
-3. **BAŞLAT** → sarkaç swing-up ile kalkar, ±15° içinde LQR devreye girer.
-4. **Dürt** ile dayanıklılığı deneyin: kuvvet (N), süre (ms) ve yer (**sarkaca** ya da Matlab'daki "Apply push" gibi **arabaya**) seçilir. **Esc** her yerde acil stop'tur.
-5. **Duraklat** fiziği dondurur, **Sıfırla** denemeyi seçilen θ₀ açısından yeniden hazırlar. **DURDUR**'dan sonra göstergede **DURDURULDU** yazar. **Dürt**, **Duraklat** ve **Sıfırla** yalnız simülasyonda çalışır.
-6. **● Kaydı Başlat** ile alınan CSV, **Kayıt Oynatma** sekmesinde aynı başlangıç koşullu simülasyonla üst üste çizilebilir.
+Optional CLI flags:
+* `python main.py --params config/params_gercek_rig.json` — launch directly with the measured Real Rig parameters.
+* `python main.py --demo` — auto-connect to Virtual ESP32, home, and start swing-up + LQR.
 
-| Sekme | İçerik |
+### First 60 Seconds (No Hardware Needed)
+1. **★ Virtual ESP32 (simulation)** is pre-selected in the top bar → click **Connect**.
+2. Click **HOME (Calibrate)** → the cart homes to the limit switch and returns to center.
+3. Click **START** → the pendulum swings up from `180°` and switches to LQR balance inside `±15°`.
+4. Test disturbance rejection with **Push** (configurable force, duration, and target: **pendulum** or **cart**). Press **Esc** anywhere for Emergency Stop.
+5. Click **Plots ▾** above the plot stack to toggle any built-in graph (including **Velocity `θ̇ & ẋ`** and **Phase Portrait**) or click **＋ Add Custom Plot…** to build custom X–Y or dual-Y plots.
+6. Click **● Start Recording** to capture a CSV log, then switch to **Recording Playback** to overlay the recording against an identical-initial-condition nonlinear simulation and compute RMSE.
+7. Click **? Guide / Tour** in the top bar anytime for the 4-tab documentation dialog or the 6-step interactive walkthrough.
+
+---
+
+## Application Tabs
+
+| Tab | Key Features |
 |---|---|
-| Canlı İzleme | θ, x, u, enerji ve mod kayan grafikleri (60 FPS), araba-sarkaç animasyonu, deneme özeti, komutlar, kuvvet/süre/yer seçilebilen dürtme ve duraklat/sıfırla (simülasyon), CSV kayıt |
-| Model ve LQR Tasarımı | Parametreler (g dahil), Q/R ağırlıkları → K, kutup haritası, kontrol edilebilirlik, swing-up ayarları (hedef enerji oranı dahil), LQR'a geçiş şartları (açı, açısal hız, araba konumu ve hızı), gains.h dışa aktarma, küre/küp geometri hesaplayıcı |
-| Analiz ve Simülasyon | Lineer olmayan simülasyon (başlangıç konum/hızları, sensör kusurları, Kalman aç/kapa, gecikme, kuvvet/süre/yer seçilebilen dürtme, model uyumsuzluğu) + animasyon; **Matlab uyumlu** deneme (`cart_pendulum_application.m` ile aynı); basamak yanıtı, kök eğrisi |
-| Kayıt Oynatma | CSV kaydını açar; θ, x, u, enerji ve modu aynı başlangıç koşullu simülasyonla üst üste çizer, RMSE verir, 0.25x–2x animasyon |
+| **Live Monitor** | 60 FPS scrolling plots (θ, x, dual-axis Velocity `θ̇ & ẋ`, u, Energy, Mode, Phase Portrait, MPU6050 Gyro + custom user plots), live cart-pendulum animation with physical rod length & CoM marker, trial summary, Emergency Stop (`Esc`), Real Rig single-key control bar, Virtual ESP32 Push/Pause/Reset, friction & open-loop step tests, CSV recording |
+| **Model & LQR Design** | 1-click parameter profile loader (`Real Rig (Measured, Dec 2026)`, `+20 g`, `Bare rod`, `+50 g`, `Mechatronics Design`), physical & DC motor parameters (including pivot Coulomb friction `T_piv`, rod length `L_rod`, and `encoder_m_per_tick`), Q/R weights & optional **LQI** integral cart-position weight `q_i`, pole-zero map & controllability check, swing-up & LQR catch/release thresholds, sphere/cube geometry calculator, `gains.h` C header export |
+| **Analysis & Simulation** | Full nonlinear simulation (custom initial state/velocities, 12-bit AS5600 & encoder quantization, Kalman / MPU6050 gyro fusion, loop delay, push disturbances, model mismatch) + animated playback; **MATLAB-compatible mode** (`cart_pendulum_application.m`); step response & root locus |
+| **Recording Playback** | Opens GUI `.csv` recordings and **Real Rig 50 Hz `.csv`/`.txt` serial captures**; overlays recording vs. nonlinear simulation from the exact `START` state, reports RMSE(θ), RMSE(x), RMSE(u), and plays back at `0.25x`–`2x` with synchronized plot cursors |
 
-## Gerçek sistemde kullanım
-Arayüz gerçek ESP32'ye de bağlanacak şekilde yazıldı: port listesinden kartın COM portu seçilir, denge döngüsü kartta çalışır, arayüz izler ve komut gönderir. **Ancak bu yol henüz denenmedi.** Şimdiye kadarki bütün sonuçlar simülasyondan geliyor. Gerçek sistemde çalışması için:
+---
 
-1. Firmware karta yüklenmeli (derleme CI'da doğrulanıyor).
-2. Kablolama `firmware/esp32_pendulum/board_pins.h`'deki pinlere göre yapılmalı. Donanım (BOM v3, 13.11.2026): ESP32-S3-DevKitC-1 N16R8, BTS7960 sürücü, AS5600 açı sensörü, HTD3M 20 dişli kasnak (`config/params.json`'da r = 9.55 mm). **Motor JGB37-520 19:1** (mekatronik raporu, son seçim); motor değerleri raporun Tablo 16'sından türetildi, enkoder 44 CPR (836 sayım / çıkış turu, 0.072 mm/sayım); datasheet ve motorla doğrulanacak.
-3. `config/params.json` gerçek ölçülerle doldurulmalı, K yeniden hesaplanıp karta gönderilmeli.
-4. Uç sensörleri takılacak (firmware varsayılanı `END_SENSORS 1`: her uçta tek sensör; mekatroniğin önerdiği optik + mikro switch düzeni için `END_SENSORS 2`, bağlantı firmware README'de). Donanımsal acil stop **yok**: motor beslemesi elle kolayca kesilebilmeli (fiş/anahtar). Esc ve switch'ler yalnız kart çalışırken motoru durdurur.
-5. [İlk açılış kontrol listesi](firmware/esp32_pendulum/README.md#i̇lk-açılış-kontrol-listesi) sırayla uygulanmalı: işaret kontrolü → homing → yalnız LQR → swing-up.
+## Connecting to the Physical Hardware
 
-Simülasyondaki kazançlar gerçek sistemde büyük olasılıkla yeniden ayarlanacaktır.
+The top connection bar automatically detects USB-UART bridges (CP210x, CH340, FTDI), warns if an ESP32-S3 is plugged into its native USB/JTAG port instead of the `COM`/UART port, and supports two protocols:
 
-## Testler
+### 1. Mechatronics Real Rig (`SwingUp_LQR_Final_log.ino`) — Tested Physical Rig
+1. Plug the ESP32 into your PC and click **Refresh** in the top bar (the newly plugged COM port is auto-selected).
+2. Set **Protocol** to **Real Rig (SwingUp_LQR_Final — 50 Hz CSV / single-key)** — baud rate automatically switches to **115200** (and the protocol choice is remembered per COM port).
+3. Click **Connect**. The **Real Rig (SwingUp_LQR_Final — single-key)** control bar appears in Live Monitor:
+   * `s` (START with swing-up) · `b` (START hand-lift LQR) · `x` / `Esc` (Emergency Stop)
+   * `h` (Home) · `c` (Center) · `z` (Zero Angle) — protected by confirmation dialogs if the rig is currently moving
+   * `a`/`d` (`vAmp ±0.2 V`) · `q`/`e` (`E_ratio ±0.02`) · `j`/`l` (`Trim ±0.1°`) · `p` (Print Status)
+4. In **Model & LQR Design**, select **Real Rig (Measured, Dec 2026)** (`config/params_gercek_rig.json`) so the animation geometry (`L_rod = 0.27 m`, CoM `l = 0.11 m`), rail limits (`±0.60 m`), input limit (`11.76 V`), pivot Coulomb friction (`T_piv = 0.0034 N·m`), and encoder scale (`218.531 µm/tick`) match the physical rig.
+5. **Safety Notice:** `SwingUp_LQR_Final` does **not** implement a PC heartbeat watchdog — the motor will **not** auto-stop if USB is unplugged or the app crashes. Always keep the physical power switch within reach.
+6. **Protocol Safety Guard:** If you accidentally connect in **JSON** protocol mode to a board streaming Real Rig CSV data, the app detects the mismatch during its passive 350 ms probe window and blocks all outbound JSON bytes (preventing JSON characters from accidentally triggering single-key rig commands).
 
-Enerji/mod grafikleri, deneme özeti, CSV ayar kaydı ve parametre hassasiyet
-taramasının tanımları ve çalıştırılması: **[3, 6 ve 13 numaralı görevler](docs/katki_3_6_13.md)**.
-Üretilen sonuçlar: [hassasiyet raporu](docs/hassasiyet_raporu.md).
+#### Measured Real Rig Profile (`config/params_gercek_rig.json`)
+Verified to `< 1e-12` against the Mechatronics MATLAB R2025b `interface_model.json` (`cartpole_real` state-space matrices and 500 Hz DLQR `K` match to `1e-12`, and nonlinear step/swing-up trajectories match within `4 ms`):
+* Cart mass `M = 1.25 kg` · Pendulum mass `m = 0.25 kg` · CoM `l = 0.11 m` · Rod length `L_rod = 0.27 m` · Inertia `I = 0.00193 kg·m²`
+* Rail half-length `±0.60 m` · Effective voltage limit `u_max = 11.76 V` (`V_max = 12.0 V`)
+* Pivot Coulomb friction `T_piv = 0.0034 N·m` · Cart viscous friction `b = 0.10 N·s/m` · Encoder `0.000218531 m/tick`
 
-**Swing-up karar çalışması** (#50 Aşama 3; uç kütlesi × geçiş kuralı × hedef enerji oranı × ray × sürtünme
-telafisi, her durum 3 tohum ve m, l ±%5): `python tools/swingup_karar.py` (~900 koşu, 2 çekirdekte ~6 dk;
-`--hizli` tek durumla dener). Sonuç: [docs/swingup_karar_calismasi.md](docs/swingup_karar_calismasi.md).
+### 2. Reference JSON Firmware (`firmware/esp32_pendulum/`)
+* Select **Protocol: JSON (Reference ESP32 — 500 Hz)** at **921600 baud** (or **★ Virtual ESP32**).
+* Supports live `K` / `Ki` gain uploads, parameter sync, heartbeat watchdog, hardware homing, friction identification, and open-loop step tests.
+* See [firmware/esp32_pendulum/README.md](firmware/esp32_pendulum/README.md) for wiring (`board_pins.h`) and first power-on checklist.
 
+---
+
+## Testing & Verification
+
+Run the full automated test suite (429+ unit, physics, protocol, real-rig, and PyQt5 GUI tests):
 ```bash
 python -m pytest -q
 ```
-Testler her push ve PR'da GitHub Actions ile de otomatik çalışır; firmware de aynı iş akışında iki kart (ESP32-S3, klasik ESP32) × iki core sürümüyle derlenir. Şunları doğrular: analitik doğrusallaştırma ile sayısal jacobian'ın eşleşmesi, LQR/DLQR sonuçlarının `python-control` ile aynı çıkması, 500 Hz ve 12-bit sensörle LQR dengesi, aşağıdan swing-up + yakalama, karma bir model hatasında (M +%20, m −%15, l +%10) yakalama, Coulomb sürtünmesi ve telafisi, Kalman filtresinin titreşimi azaltması, Python–firmware parametre/protokol eşliği, Matlab modeliyle (doğrusal ve doğrusal olmayan) eşleşme, kayıt oynatma, protokol, halka tampon, kayıp satır sayımı, sanal cihazla gerçek zamanlı 500 Hz kayıpsız okuma, duraklat/sıfırla ve arayüz butonları.
+Tests run automatically on every push and PR via GitHub Actions (`.github/workflows/test.yml`), along with ESP32-S3 and classic ESP32 firmware compilation checks.
 
-## Klasörler
-```
-pendulum_lab/   model/ control/ analysis/ sim/ comm/ filters.py recorder.py export.py
-gui/            main_window, live_tab, design_tab, analysis_tab, playback_tab, connection_panel, state, widgets
-config/         params.json (+20 g, varsayılan), params_ucsuz.json, params_50g.json — mekatronik raporu (23.11) TASARIM değerleri, ölçüm değil
-firmware/       esp32_pendulum/ (CI'da derleniyor, kartta denenmedi)
-matlab/         mekatronik ekibinin Matlab/Simulink dosyaları
-docs/           protokol.md · mimari.md · parametre_tablosu.md · matlab_karsiliklari.md · kullanim_kilavuzu.md · proje_durumu.md · katki_*.md
-tests/          pytest
-.github/        workflows/test.yml (GitHub Actions)
-tools/          demo_kayit.py (tanıtım videosu/GIF) · hassasiyet_analizi.py · motor_karsilastirma.py · rapor_sekilleri.py · mekatronik_on_degerlendirme.py · swingup_karar.py
-kayitlar/       arayüzden alınan CSV kayıtları (otomatik oluşur)
-```
+### Analysis & Engineering Scripts (`tools/`)
+* `python tools/hassasiyet_analizi.py` — single-parameter sensitivity sweep (`docs/hassasiyet_raporu.md`)
+* `python tools/swingup_karar.py` — swing-up parameter decision study (`docs/swingup_karar_calismasi.md`)
+* `python tools/kontrolcu_karsilastirma.py` — LQR vs. LQI vs. Pole Placement vs. Cascaded PID benchmark (`docs/kontrolcu_karsilastirma.md`)
+* `python tools/sistem_tanilama.py` — open-loop step-response motor/cart parameter identification (`docs/sistem_tanilama.md`)
+* `python tools/motor_karsilastirma.py` — motor candidate comparison
 
-## Bekleyen işler (diğer ekipten)
-* Gerçek fiziksel parametreler → `config/params.json` (`docs/parametre_tablosu.md`).
-* Seçilen JGB37-520 motorun datasheet'i ya da ölçümü: R, Kt, Ke, enkoder CPR (şimdilik rapordaki Tablo 16 ve 836 sayım/tur'dan; `ENC_CPR_MOTOR` = 44).
-* Uç kütlesi kararı (yok / +20 g / +50 g; şimdilik +20 g) ve raydaki gerçek kullanılabilir yol.
-* Montaj sonrası işaret kontrolü (`docs/protokol.md` §2).
+---
+
+## Repository Structure
+```text
+launch_app.bat          One-click Windows launcher (checks Python/deps and runs main.py)
+main.py                 Application entry point
+requirements.txt        Python dependencies
+pendulum_lab/           Core modeling, LQR/LQI, swing-up, simulation, Kalman, protocols, recorder, export
+gui/                    PyQt5 + PyQtGraph UI (main_window, live_tab, design_tab, analysis_tab,
+                        playback_tab, connection_panel, plot_registry, custom_plot_dialog,
+                        tutorial_dialog, state, widgets)
+config/                 Parameter profiles:
+                          params.json                 (default +20 g design)
+                          params_gercek_rig.json      (measured Dec 2026 Real Rig — verified vs MATLAB R2025b)
+                          params_ucsuz.json           (bare rod)
+                          params_50g.json             (+50 g tip mass)
+                          params_mekatronik_tasarim.json
+firmware/               esp32_pendulum/ (reference JSON firmware, CI-verified)
+matlab/                 Mechatronics team MATLAB/Simulink reference scripts & models
+docs/                   Architecture, protocol, guides, sensitivity & controller comparison reports
+tools/                  Offline analysis, identification, and demo-capture scripts
+tests/                  Pytest suite (physics, control, communication, real rig, GUI)
+kayitlar/               Recorded CSV telemetry logs (auto-created, gitignored)
+```

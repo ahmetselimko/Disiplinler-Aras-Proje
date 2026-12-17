@@ -30,10 +30,11 @@ import numpy as np
 
 from .analysis.summary import TrialSummary, compute_trial_summary
 from .comm.reader import COLUMNS, OLD_COLUMNS, match_ack, mode_name
+from .comm.rig_protocol import RIG_COLUMNS, parse_rig_csv_row
 from .control.lqr import design_lqr
 from .control.supervisor import CATCH_DEG, LQI_ULIM, RELEASE_DEG, Mode, Supervisor
 from .control.swingup import EnergySwingUp
-from .model.params import PendulumParams
+from .model.params import PendulumParams, load_params
 from .sim.simulator import SensorModel, SimResult, simulate_closed_loop
 
 
@@ -171,20 +172,75 @@ class ReplayComparison:
     gy: np.ndarray | None = None         # kayıttaki MPU6050 θ̇ (gösterilen dilim; jiroskop yoksa None)
 
 
+def _select_rig_run(
+    entries: list[tuple[tuple[float, float, float, float, float, float, float], bool]],
+) -> tuple[list[tuple[float, float, float, float, float, float, float]], bool]:
+    """Çoklu koşu logundan son geçerli koşuyu seçer; koşu ortasındaki tek bozuk zaman satırını atlar."""
+    if not entries:
+        return [], False
+    runs: list[list[tuple[float, float, float, float, float, float, float]]] = [[entries[0][0]]]
+    n = len(entries)
+    for i in range(1, n):
+        vals, sep = entries[i]
+        t_cur = vals[0]
+        t_prev = runs[-1][-1][0]
+        if t_cur < t_prev:
+            next_t = entries[i + 1][0][0] if i + 1 < n else None
+            if not sep and next_t is not None and next_t >= t_prev:
+                continue   # tek satırlık bozuk zaman damgası: tüm koşuyu atma
+            if sep or (t_cur < 0.5 and (t_prev - t_cur) > 1.0):
+                runs.append([vals])
+                continue
+            continue
+        runs[-1].append(vals)
+
+    if len(runs) == 1:
+        return runs[0], False
+    substantial = [r for r in runs if len(r) >= 5]
+    chosen = substantial[-1] if substantial else max(runs, key=len)
+    return chosen, True
+
+
+def _label_rig_modes(
+    vals_list: list[tuple[float, float, float, float, float, float, float]],
+) -> list[str]:
+    """Gerçek Rig `mode ∈ {0, 1}` sütununu SWING_UP / WAIT / BALANCE / IDLE olarak etiketler."""
+    has_active_swing = any(v[6] < 0.5 and abs(v[5]) >= 0.15 for v in vals_list)
+    seen_balance = False
+    modes: list[str] = []
+    for _, _, _, _, _, volt, mode_num in vals_list:
+        if mode_num >= 0.5:
+            seen_balance = True
+            modes.append("BALANCE")
+        elif has_active_swing:
+            modes.append("IDLE" if (seen_balance and abs(volt) < 0.05) else "SWING_UP")
+        else:
+            modes.append("IDLE" if (seen_balance and abs(volt) < 0.05) else "WAIT")
+    return modes
+
+
 def load_recording(path: str | Path) -> RecordedSession:
-    """Recorder tarafından üretilmiş CSV dosyasını okur ve ayrıştırır."""
+    """Recorder CSV dosyasını veya Gerçek Rig (`SwingUp_LQR_Final_log.ino`) 50 Hz CSV/TXT kaydını okur."""
     p = Path(path)
-    meta: dict = {}
+    raw_meta: dict = {}
+    rig_comments: list[str] = []
     events: list[dict] = []
     header: list[str] | None = None
-    rows: list[tuple[float, float, float, float, float, float, str]] = []
+    rig_mode = False
+    rig_header_seen = False
+    non_binary_7col_seen = False
+    first_bad_header: list[str] | None = None
+    saw_rig_sep = False
+    rig_entries: list[tuple[tuple[float, float, float, float, float, float, float], bool]] = []
+    rows: list[tuple[float, float, float, float, float, float, str, float]] = []
 
-    with open(p, encoding="utf-8", newline="") as f:
+    with open(p, encoding="utf-8", errors="replace", newline="") as f:
         for raw_line in f:
             line = raw_line.strip()
             if not line:
                 continue
             if line.startswith("# event: "):
+                saw_rig_sep = True
                 try:
                     ev = json.loads(line[len("# event: "):])
                 except json.JSONDecodeError:
@@ -194,19 +250,58 @@ def load_recording(path: str | Path) -> RecordedSession:
                     events.append(ev)
                 continue
             if line.startswith("#"):
+                saw_rig_sep = True
                 body = line[1:].strip()
+                if body:
+                    rig_comments.append(body)
                 if ": " in body:
                     k, v = body.split(": ", 1)
                     try:
-                        meta[k.strip()] = json.loads(v)
+                        raw_meta[k.strip()] = json.loads(v)
                     except json.JSONDecodeError:
-                        meta[k.strip()] = v
+                        raw_meta[k.strip()] = v
                 continue
             parts = [c.strip() for c in next(csv.reader([line]))]
             if header is None:
-                if parts not in (list(COLUMNS), list(OLD_COLUMNS)):   # eski kayıtlarda "gy" sütunu yok
-                    raise ValueError(f"Beklenen CSV sütunları {list(COLUMNS)}, bulunan: {parts}")
-                header = parts
+                if parts in (list(COLUMNS), list(OLD_COLUMNS)):   # eski kayıtlarda "gy" sütunu yok
+                    header = parts
+                    continue
+                if tuple(parts) == RIG_COLUMNS:
+                    header = list(RIG_COLUMNS)
+                    rig_mode = True
+                    rig_header_seen = True
+                    saw_rig_sep = True
+                    continue
+                rig_vals = parse_rig_csv_row(line, strict_mode=True)
+                if rig_vals is not None:
+                    # 7 sütunlu farklı bir CSV başlığı görüldüyse (ör. a,b,c,d,e,f,g) başlıksız rig sayma
+                    if first_bad_header is not None and len(first_bad_header) == 7:
+                        non_binary_7col_seen = True
+                        continue
+                    header = list(RIG_COLUMNS)
+                    rig_mode = True
+                    rig_entries.append((rig_vals, False))
+                    saw_rig_sep = False
+                    continue
+                if parse_rig_csv_row(line, strict_mode=False) is not None:
+                    non_binary_7col_seen = True
+                if first_bad_header is None:
+                    first_bad_header = parts
+                saw_rig_sep = True
+                continue
+            if rig_mode:
+                if tuple(parts) == RIG_COLUMNS:
+                    rig_header_seen = True
+                    saw_rig_sep = True
+                    continue
+                rig_vals = parse_rig_csv_row(line, strict_mode=True)
+                if rig_vals is None:
+                    if parse_rig_csv_row(line, strict_mode=False) is not None:
+                        non_binary_7col_seen = True
+                    saw_rig_sep = True
+                    continue
+                rig_entries.append((rig_vals, saw_rig_sep))
+                saw_rig_sep = False
                 continue
             if len(parts) < 7:
                 continue
@@ -221,6 +316,37 @@ def load_recording(path: str | Path) -> RecordedSession:
             except ValueError:
                 gy = math.nan
             rows.append((vals[0], vals[1], vals[2], vals[3], vals[4], vals[5], parts[6], gy))
+
+    if rig_mode and not rig_header_seen and non_binary_7col_seen:
+        raise ValueError(
+            f"Beklenen CSV sütunları {list(COLUMNS)} veya {list(RIG_COLUMNS)}: "
+            f"{p.name} içinde 0/1 dışında sayısal mod değerleri var (Gerçek Rig kaydı değil)."
+        )
+
+    if header is None and first_bad_header is not None:
+        raise ValueError(f"Beklenen CSV sütunları {list(COLUMNS)} veya {list(RIG_COLUMNS)}, bulunan: {first_bad_header}")
+
+    if rig_mode:
+        chosen, multi = _select_rig_run(rig_entries)
+        labeled_modes = _label_rig_modes(chosen)
+        rows = [
+            (v[0], v[1], v[2], v[3], v[4], v[5], m, math.nan)
+            for v, m in zip(chosen, labeled_modes)
+        ]
+        # Rig yorumlarını meta anahtarlarına (K, Ts, params) karıştırma: ayrı listede tut
+        meta = {
+            THETA_SIGN_KEY: THETA_SIGN_VALUE,
+            "kaynak": "Real Rig (SwingUp_LQR_Final_log)",
+            "rig_log": True,
+            "Ts": 0.002,
+        }
+        if multi:
+            meta["coklu_kosu_son"] = True
+        if rig_comments:
+            meta["rig_yorumlar"] = rig_comments
+        events = []
+    else:
+        meta = raw_meta
 
     if len(rows) < 2:
         raise ValueError(f"Kayıtta karşılaştırma için en az 2 geçerli telemetri satırı olmalı ({p.name}).")
@@ -307,8 +433,21 @@ def _extract_replay_config(meta: dict, fallback_state=None):
     fb_su_en = getattr(fallback_state, "swingup_enabled", True)
     fb_xref = getattr(fallback_state, "x_ref", 0.0)
 
+    rig_profile_loaded = False
     if isinstance(meta.get("params"), dict):
         p = PendulumParams.from_dict(meta["params"])
+    elif meta.get("rig_log"):
+        # Gerçek düzenek logu ("Kayıttaki model" seçiliyken): mevcut sekmedeki tasarımdan bağımsız olarak
+        # her zaman ölçülmüş Gerçek Rig profilini (config/params_gercek_rig.json) kullan.
+        base_dir = getattr(fallback_state, "base_dir", None) or Path(__file__).resolve().parents[1]
+        rig_cfg = Path(base_dir) / "config" / "params_gercek_rig.json"
+        if not rig_cfg.exists():
+            rig_cfg = Path(__file__).resolve().parents[1] / "config" / "params_gercek_rig.json"
+        if rig_cfg.exists():
+            p = load_params(rig_cfg)
+            rig_profile_loaded = True
+        else:
+            p = copy.deepcopy(fb_p) if fb_p is not None else PendulumParams()
     else:
         p = copy.deepcopy(fb_p) if fb_p is not None else PendulumParams()
 
@@ -332,10 +471,16 @@ def _extract_replay_config(meta: dict, fallback_state=None):
     x_ref = float(meta.get("x_ref", fb_xref))
 
     K_raw = meta.get("K")
-    K = np.asarray(K_raw, dtype=float).ravel() if K_raw is not None else (
-        np.asarray(fb_K, dtype=float).ravel() if fb_K is not None
-        else design_lqr(p, [10.0, 1.0, 100.0, 1.0], [[0.1]], Ts=Ts)[0].ravel()
-    )
+    if K_raw is not None:
+        K = np.asarray(K_raw, dtype=float).ravel()
+    elif rig_profile_loaded:
+        Q_lqr = list(getattr(fallback_state, "Q", [10.0, 1.0, 100.0, 1.0]))
+        R_lqr = float(getattr(fallback_state, "R", 0.1))
+        K = design_lqr(p, Q_lqr, [[R_lqr]], Ts=Ts)[0].ravel()
+    elif fb_K is not None:
+        K = np.asarray(fb_K, dtype=float).ravel()
+    else:
+        K = design_lqr(p, [10.0, 1.0, 100.0, 1.0], [[0.1]], Ts=Ts)[0].ravel()
     if K.size != 4 or not np.all(np.isfinite(K)):
         K = design_lqr(p, [10.0, 1.0, 100.0, 1.0], [[0.1]], Ts=Ts)[0].ravel()
 
@@ -440,7 +585,7 @@ def _settings_at_row(session: RecordedSession, row: int, end_row: int | None = N
     return meta, sorted(later)
 
 
-SIM_ACTION_NAMES = {"kick": "dürtme", "pause": "duraklatma", "reset": "sıfırlama"}
+SIM_ACTION_NAMES = {"kick": "push", "pause": "pause", "reset": "reset"}
 
 
 def _sim_actions_between(session: RecordedSession, row: int, end_row: int | None) -> list[str]:
@@ -575,9 +720,15 @@ def compare_recording_with_simulation(
         t_start=t_off,
         changed_during_trial=changed_later,
         sim_actions_during_trial=sim_actions,
-        k_unconfirmed=bool(use_recorded_config
-                           and str(session.meta.get("kaynak", "")).startswith("gerçek kart")
-                           and "K" not in (meta.get("device_acknowledged_settings") or {})),
+        k_unconfirmed=bool(
+            session.meta.get("rig_log")
+            or session.meta.get("protocol_mode") == "rig_csv"
+            or (
+                use_recorded_config
+                and str(session.meta.get("kaynak", "")).startswith(("gerçek kart", "real device"))
+                and "K" not in (meta.get("device_acknowledged_settings") or {})
+            )
+        ),
         x_ref=float(sup.x_ref),
         gy=session.gy[shown] if session.gy is not None else None,
         rmse_th_deg=float(np.sqrt(np.mean(err_th_deg ** 2))),

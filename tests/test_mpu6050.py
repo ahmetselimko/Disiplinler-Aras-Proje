@@ -143,7 +143,7 @@ def test_gui_gyro_plots_and_rmse():
     page.gyro_cb.setChecked(True)
     page.run()
     text = page.info.text()
-    assert "θ̇ RMSE" in text and "karışım γ=0.50" in text and "yalnız jiroskop" in text
+    assert "θ̇ RMSE" in text and "mix γ=0.50" in text and "gyro only" in text
 
     class _Reader:
         rate_hz = 200.0

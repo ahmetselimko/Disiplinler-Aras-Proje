@@ -1,4 +1,4 @@
-"""Ters Sarkaç Kontrol Arayüzü — çalıştırma:  python main.py  [--params config/params.json]"""
+"""Inverted Pendulum Control UI — usage: python main.py [--params config/params.json]"""
 
 from __future__ import annotations
 
@@ -11,9 +11,9 @@ ROOT = Path(__file__).resolve().parent
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--params", default=str(ROOT / "config" / "params.json"), help="fiziksel parametre dosyası")
-    ap.add_argument("--screenshot", help="(test) pencereyi açıp verilen dosyaya ekran görüntüsü kaydeder ve kapanır")
-    ap.add_argument("--demo", action="store_true", help="(test) sanal cihaza bağlan, kalibre et ve başlat")
+    ap.add_argument("--params", default=str(ROOT / "config" / "params.json"), help="physical parameters JSON file")
+    ap.add_argument("--screenshot", help="(test) open window, save screenshot to file, and exit")
+    ap.add_argument("--demo", action="store_true", help="(test) connect to Virtual ESP32, home, and start")
     args = ap.parse_args(argv)
 
     import pyqtgraph as pg
@@ -58,8 +58,8 @@ def main(argv=None) -> int:
     if args.screenshot:
         def shot():
             win.grab().save(args.screenshot)
-            print(f"ekran görüntüsü: {args.screenshot}  veri hızı: {state.reader.rate_hz:.0f} Hz  "
-                  f"FPS: {win._fps:.0f}  kayıp: {state.reader.dropped}  mod: {state.reader.last.mode}")
+            print(f"screenshot: {args.screenshot}  rate: {state.reader.rate_hz:.0f} Hz  "
+                  f"FPS: {win._fps:.0f}  dropped: {state.reader.dropped}  mode: {state.reader.last.mode}")
             win.close()
         QtCore.QTimer.singleShot(22000, shot)
 

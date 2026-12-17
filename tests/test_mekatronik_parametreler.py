@@ -111,7 +111,7 @@ def test_unreadable_params_file_blocks_gain_send_and_export(tmp_path):
     bad.parent.mkdir()
     bad.write_text("{bozuk", encoding="utf-8")
     st = AppState(bad)
-    assert st.params_fallback and "GENEL" in st.startup_warning
+    assert st.params_fallback and "fallback defaults" in st.startup_warning
     sent = []
 
     class _R:
@@ -128,7 +128,7 @@ def test_unreadable_params_file_blocks_gain_send_and_export(tmp_path):
         tab.export()
     finally:
         QtWidgets.QMessageBox.warning = orig
-    assert warned == ["gains.h dışa aktarılmadı"]
+    assert warned == ["gains.h not exported"]
     st.clear_params_fallback()
     assert st.push_to_device(force=True) is True and "set_gain" in sent
     tab.close()

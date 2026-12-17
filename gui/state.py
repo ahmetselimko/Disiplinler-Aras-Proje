@@ -9,6 +9,7 @@ import numpy as np
 from PyQt5 import QtCore
 
 from pendulum_lab.comm import protocol as P
+from pendulum_lab.comm.rig_protocol import PROTOCOL_RIG_CSV
 from pendulum_lab.comm.transport import SimTransport
 from pendulum_lab.control.lqr import LQI_QI, design_lqi, design_lqr
 from pendulum_lab.control.supervisor import CATCH_DEG, CATCH_DTH, CATCH_DX, CATCH_X, LQI_ULIM, RELEASE_DEG
@@ -38,15 +39,15 @@ class AppState(QtCore.QObject):
             else:
                 self.p = PendulumParams()
                 self.params_fallback = True
-                self.startup_warning = (f"{self.params_path} bulunamadı; GENEL varsayılan parametreler kullanılıyor. "
-                                        "K gönderilmez ve gains.h dışa aktarılmaz; Tasarım sekmesinden bir parametre "
-                                        "dosyası yükleyin.")
+                self.startup_warning = (f"{self.params_path} not found; using GENERIC fallback defaults. "
+                                        "K will not be sent and gains.h export is blocked; load a parameter "
+                                        "file from the Model & LQR Design tab.")
         except (ValueError, TypeError, OSError) as e:   # bozuk/geçersiz dosya: varsayılanlarla aç, uyar
             self.p = PendulumParams()
             self.params_fallback = True
-            self.startup_warning = (f"{self.params_path} okunamadı ({e}); GENEL varsayılan parametreler kullanılıyor. "
-                                    "K gönderilmez ve gains.h dışa aktarılmaz; Tasarım sekmesinden bir parametre "
-                                    "dosyası yükleyin.")
+            self.startup_warning = (f"Could not read {self.params_path} ({e}); using GENERIC fallback defaults. "
+                                    "K will not be sent and gains.h export is blocked; load a parameter "
+                                    "file from the Model & LQR Design tab.")
         self.Q = [10.0, 1.0, 100.0, 1.0]
         self.R = 0.1
         self.Ts = 0.002
@@ -95,6 +96,11 @@ class AppState(QtCore.QObject):
         return self.reader is not None and not isinstance(self.reader.transport, SimTransport)
 
     @property
+    def is_rig_csv(self) -> bool:
+        """Gerçek düzenek tek-tuş / 50 Hz CSV protokolü (`SwingUp_LQR_Final_log.ino`) mü aktif?"""
+        return self.reader is not None and getattr(self.reader, "protocol_mode", "json") == PROTOCOL_RIG_CSV
+
+    @property
     def theta_mismatch(self) -> bool:
         """Bağlı cihaz θ kuralını bizimkiyle aynı bildirmedi (θ'yı bildirmeyen eski firmware dahil).
         Cihaz bilgisi (ping yanıtı / boot) henüz gelmediyse de True: K yalnız olumlu onaydan sonra gider."""
@@ -107,9 +113,14 @@ class AppState(QtCore.QObject):
 
     def set_reader(self, reader):
         self.reader = reader
-        self.device_Ts = None
-        self.device_info_seen = False   # ping yanıtı / boot olayı geldi mi
-        self.device_theta = None        # cihazın bildirdiği θ kuralı ("sol"); eski firmware bildirmez
+        if reader is not None and getattr(reader, "protocol_mode", "json") == PROTOCOL_RIG_CSV:
+            self.device_Ts = 0.002          # SwingUp_LQR_Final: 500 Hz kontrol, 50 Hz CSV log
+            self.device_info_seen = True    # JSON ping yok; θ kuralı interface_model.json ile sabit ("sol")
+            self.device_theta = P.THETA_CONVENTION
+        else:
+            self.device_Ts = None
+            self.device_info_seen = False   # ping yanıtı / boot olayı geldi mi
+            self.device_theta = None        # cihazın bildirdiği θ kuralı ("sol"); eski firmware bildirmez
         self.device_lqi = False
         self._last_info = -1e9          # yeni bağlantı: ilk cihaz bilgisi ayarları mutlaka yükler
         self.connection_changed.emit(reader is not None)
@@ -128,36 +139,34 @@ class AppState(QtCore.QObject):
         if not boot and now - self._last_info < 1.0:
             return
         self._last_info = now
-        ts = f"  Ts={self.device_Ts * 1000:g} ms" if self.device_Ts else "  (Ts bildirilmedi)"
-        self.log.emit(f"Cihaz: fw={data.get('fw', '?')}{ts}")
+        ts = f"  Ts={self.device_Ts * 1000:g} ms" if self.device_Ts else "  (Ts not reported)"
+        self.log.emit(f"Device: fw={data.get('fw', '?')}{ts}")
         if self.theta_mismatch:
-            self.log.emit(f"UYARI: cihaz θ kuralını bildirmedi ya da farklı bildirdi (theta={self.device_theta!r}); "
-                          f"bu arayüz θ'yı '{P.THETA_CONVENTION}' (sola yatınca pozitif, #50) sayar. Eski firmware "
-                          "olabilir: K GÖNDERİLMEZ (θ kazançları ters çalışır, sarkaç düşer); θ grafikleri ve "
-                          "animasyon ters işaretlidir; kayıtlara cihaz_theta_pozitif: sag yazılır (oynatmada çevrilir). "
-                          "Firmware'i güncelleyin.")
+            self.log.emit(f"WARNING: device did not confirm θ convention or reported mismatch (theta={self.device_theta!r}); "
+                          f"this UI uses θ='{P.THETA_CONVENTION}' (positive left). Firmware may be outdated: "
+                          "K NOT SENT (θ gains would invert); θ plots and animation are inverted; recordings are "
+                          "tagged cihaz_theta_pozitif: sag (flipped on replay). Update firmware.")
         if data.get("angle_ok") is False:      # açılıştaki calib olayı bağlanmadan önce gelip kaybolmuş olabilir
-            self.log.emit("UYARI: cihazın açı kalibrasyonu BAŞARISIZ — sarkacı aşağıda hareketsiz tutup "
-                          "'Açı Sıfırla (calib)'a basın; olmadan BAŞLAT reddedilir.")
+            self.log.emit("WARNING: device angle calibration FAILED — hold pendulum still hanging down and "
+                          "click 'Zero Angle (calib)'; START will be rejected otherwise.")
         if self.placeholder_on_real_device:
             self.send_swingup()                  # güvenlik: K gitmese de swing-up kapalıysa kart bunu bilmeli
             self.send_gyro_mix()
-            self.log.emit("UYARI: parametreler YER TUTUCU — K ve ayarlar (swing-up açık/kapalı hariç) gerçek karta "
-                          "otomatik GÖNDERİLMEDİ; "
-                          "kart derlendiği gains.h ile çalışır. Ölçülmüş değerleri girin ya da "
-                          "'K'yı Cihaza Gönder' ile onaylayarak gönderin.")
+            self.log.emit("WARNING: parameters are PLACEHOLDER — K and settings (except swing-up on/off) were NOT "
+                          "auto-sent to the real board; it runs with its compiled gains.h. Enter measured values "
+                          "or click 'Send K to Device' to confirm manually.")
             return
         self.push_to_device()
 
     def send(self, cmd: str, **fields) -> bool:
         if self.reader is None:
-            self.log.emit("Bağlı değil — önce cihaza bağlanın.")
+            self.log.emit("Not connected — connect to a device first.")
             return False
         try:
             self.reader.send(cmd, **fields)
             return True
         except Exception as e:  # geçersiz komut veya port hatası
-            self.log.emit(f"Gönderilemedi ({cmd}): {e}")
+            self.log.emit(f"Send failed ({cmd}): {e}")
             return False
 
     def push_to_device(self, force: bool = False) -> bool:
@@ -166,39 +175,43 @@ class AppState(QtCore.QObject):
         karta yalnız force=True ile (kullanıcı onayıyla) gönderilir.
         Swing-up açık/kapalı anahtarı güvenlikle ilgili olduğu için K'yı durduran engellerden ÖNCE ve her
         durumda gönderilir (kart resetlenince firmware varsayılanı olan "açık"a döner)."""
+        if self.is_rig_csv:
+            self.log.emit("K not sent: Real Rig (SwingUp_LQR_Final) single-key protocol does not support "
+                          "uploading K/parameters over USB (gains are fixed on-board; use vAmp / E_ratio / Trim "
+                          "buttons in Live Monitor for tuning).")
+            return False
         self.send_swingup()
         self.send_gyro_mix()
         if self.p.input_mode != "voltage":
             # firmware yalnız DC motor (gerilim girişi) için yazıldı; kuvvet/ivme için tasarlanan K'nın birimi
             # ve ölçeği farklıdır, cihazda arabayı raydan kaçırır (gains.h dışa aktarımı da #error verir)
-            self.log.emit(f"K gönderilmedi: giriş türü '{self.p.input_mode}'. Cihaz yalnız 'voltage' (DC motor) "
-                          "girişini destekler — Tasarım sekmesinde giriş türünü voltage yapıp K'yı yeniden hesaplayın.")
+            self.log.emit(f"K not sent: input mode is '{self.p.input_mode}'. Device only supports 'voltage' "
+                          "(DC motor) — switch input mode to voltage in Design tab and recompute K.")
             return False
         if self.params_fallback:
-            self.log.emit("K gönderilmedi: parametre dosyası okunamadı, genel varsayılanlar kullanılıyor "
-                          "(motor/kasnak projeninkinden farklı). Tasarım sekmesinden bir parametre dosyası yükleyin.")
+            self.log.emit("K not sent: parameter file could not be loaded, generic fallback defaults are active. "
+                          "Load a valid parameter file in the Model & LQR Design tab.")
             return False
         if self.theta_mismatch:
             if not self.device_info_seen:
                 self.send("ping")                # yanıt kaybolmuş olabilir: cihaz bilgisini yeniden iste
-                self.log.emit("K gönderilmedi: cihaz bilgisi (ping yanıtı) henüz gelmedi; θ kuralı doğrulanamadı. "
-                              "Cihaz bilgisi yeniden istendi; birkaç saniye sonra tekrar deneyin (gelmezse yeniden "
-                              "bağlanın).")
+                self.log.emit("K not sent: device info (ping reply) not received yet; θ convention unverified. "
+                              "Re-requested device info; retry in a moment (or reconnect).")
             else:
-                self.log.emit("K gönderilmedi: cihazın θ kuralı bu arayüzünkiyle aynı değil (eski firmware?). "
-                              "Firmware'i güncelleyip yeniden bağlanın.")
+                self.log.emit("K not sent: device θ convention does not match this UI (outdated firmware?). "
+                              "Update firmware and reconnect.")
             return False
         if self.placeholder_on_real_device and not force:
-            self.log.emit("K gönderilmedi: parametreler yer tutucu ve gerçek karta bağlısınız.")
+            self.log.emit("K not sent: parameters are placeholder and you are connected to a real board.")
             return False
         if self.device_Ts is not None and abs(self.device_Ts - self.Ts) > 1e-9:
-            self.log.emit(f"UYARI: cihaz Ts = {self.device_Ts * 1000:g} ms, tasarım Ts = {self.Ts * 1000:g} ms. "
-                          "K gönderilmedi — Tasarım sekmesinde Ts'yi cihazla aynı yapıp tekrar hesaplayın.")
+            self.log.emit(f"WARNING: device Ts = {self.device_Ts * 1000:g} ms, design Ts = {self.Ts * 1000:g} ms. "
+                          "K not sent — match Ts in the Design tab and recompute.")
             return False
         if self.Ki != 0.0 and not self.device_lqi:
             # LQI için tasarlanmış K integralsiz çalışırsa tasarım geçersiz: ikisi birlikte gitmeli
-            self.log.emit("K gönderilmedi: LQI açık ama cihaz LQI desteği bildirmedi (\"lqi\":1 yok; başka/eski "
-                          "firmware). Tasarım sekmesinde LQI'yi kapatıp yeniden hesaplayın ya da firmware'i güncelleyin.")
+            self.log.emit("K not sent: LQI is enabled but device did not report LQI support (\"lqi\":1 missing). "
+                          "Disable LQI in the Design tab and recompute, or update firmware.")
             return False
         su = self.swingup
         self.x_ref = self.clamp_xref(self.x_ref)
@@ -219,11 +232,11 @@ class AppState(QtCore.QObject):
             msgs.append(("set_param", dict(lqi_ulim=self.lqi_ulim)))
         failed = [", ".join(f) for cmd, f in msgs if not self.send(cmd, **f)]
         if failed:
-            self.log.emit("UYARI: şu ayarlar GÖNDERİLEMEDİ, cihaz eski değerlerini kullanıyor: " + "; ".join(failed))
+            self.log.emit("WARNING: failed to send settings, device keeps previous values: " + "; ".join(failed))
             return False
         ki = f", Ki = {self.Ki:.3f} (LQI)" if self.Ki != 0.0 else ""
-        self.log.emit("K = [" + ", ".join(f"{k:.3f}" for k in self.K) + f"]{ki} ve ayarlar gönderildi "
-                      "(reddedilen olursa aşağıda ✗ ile görünür).")
+        self.log.emit("K = [" + ", ".join(f"{k:.3f}" for k in self.K) + f"]{ki} and settings sent "
+                      "(any rejected fields appear with ✗ below).")
         return True
 
     def clear_params_fallback(self):
@@ -233,12 +246,16 @@ class AppState(QtCore.QObject):
     def send_gyro_mix(self) -> bool:
         """MPU6050 karışımı K engellerinden bağımsız gider (kart resetlenince 0'a döner; MPU'suz firmware'de etkisiz).
         0 kartın varsayılanı olduğundan yalnız γ > 0 ise gönderilir."""
+        if self.is_rig_csv:
+            return True
         return self.gyro_mix <= 0 or self.send("set_param", gyro_mix=self.gyro_mix)
 
     def send_swingup(self) -> bool:
         """Swing-up açık/kapalı anahtarını tek başına gönderir (bağlıysa)."""
         if self.reader is None:
             return False
+        if self.is_rig_csv:
+            return True
         return self.send("set_param", swingup=int(self.swingup_enabled))
 
     def clamp_xref(self, x: float) -> float:
@@ -252,6 +269,7 @@ class AppState(QtCore.QObject):
         # LQI alanları yalnız açıkken yazılır: kapalıyken kayıt başlığı eskisiyle aynı
         lqi = ({"lqi_enabled": True, "q_i": float(self.q_i), "Ki": float(self.Ki), "lqi_ulim": float(self.lqi_ulim)}
                if self.lqi_enabled else {})
+        proto = {"protocol_mode": PROTOCOL_RIG_CSV} if self.is_rig_csv else {}
         return {
             "schema_version": 1,
             # cihazın θ kuralı: eski (θ sağa +) firmware'e bağlıyken telemetri eski kuraldadır, load_recording
@@ -288,6 +306,7 @@ class AppState(QtCore.QObject):
             },
             "params": self.p.to_dict(),
             **lqi,
+            **proto,
         }
 
     def _record_design_snapshot(self):
@@ -295,4 +314,4 @@ class AppState(QtCore.QObject):
             try:
                 self.recorder.write_event("pc_design_snapshot", {"settings": self.get_metadata()})
             except (OSError, ValueError) as exc:
-                self.log.emit(f"Tasarım ayarları kayda yazılamadı: {exc}")
+                self.log.emit(f"Could not write design snapshot to recording: {exc}")

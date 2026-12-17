@@ -26,8 +26,11 @@ KALMAN_ENC_RES = 2 * math.pi * 0.009549 / (ENC_CPR_MOTOR * 19.0)
 
 
 def encoder_resolution(p) -> float:
-    """Araba konumunun bir enkoder sayımı [m]. Firmware'deki X_PER_COUNT ile aynı formül:
-    2π·r_kasnak / (ENC_CPR_MOTOR · redüktör). DC motorlu olmayan modelde varsayılan değer."""
+    """Araba konumunun bir enkoder sayımı [m]. Ölçülmüş `encoder_m_per_tick` verilmişse onu kullanır;
+    yoksa firmware'deki X_PER_COUNT formülü: 2π·r_kasnak / (ENC_CPR_MOTOR · redüktör)."""
+    measured = getattr(p, "encoder_m_per_tick", None)
+    if measured is not None and float(measured) > 0:
+        return float(measured)
     if getattr(p, "input_mode", "") == "voltage":
         return 2 * math.pi * p.motor.r_pulley / (ENC_CPR_MOTOR * p.motor.gear)
     return KALMAN_ENC_RES

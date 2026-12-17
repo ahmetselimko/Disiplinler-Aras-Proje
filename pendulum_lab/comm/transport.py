@@ -5,6 +5,58 @@ from __future__ import annotations
 import queue
 import threading
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class PortInfo:
+    """Seri port özeti ve ESP32 uyumluluk sınıflandırması."""
+    device: str
+    description: str
+    manufacturer: str = ""
+    hwid: str = ""
+    vid: int | None = None
+    pid: int | None = None
+    kind: str = "other"      # "esp32_uart" | "esp32_native_usb" | "bluetooth" | "other"
+    badge: str = ""          # açılır listede kısa etiket
+    hint: str = ""           # bağlantı çubuğunda tek satır yönlendirme
+
+
+# Yaygın USB-UART köprü VID'leri: Silicon Labs CP210x (0x10C4), WCH CH340/CH343 (0x1A86), FTDI (0x0403)
+_UART_BRIDGE_VIDS = {0x10C4, 0x1A86, 0x0403}
+_ESPRESSIF_VID = 0x303A
+_UART_KEYWORDS = ("cp210", "ch340", "ch341", "ch343", "ch9102", "ftdi", "uart", "silicon labs")
+_NATIVE_USB_KEYWORDS = ("jtag", "espressif", "esp32-s3")
+_BT_KEYWORDS = ("bluetooth", "bthenum")
+
+
+def classify_port(device: str, description: str, manufacturer: str = "", hwid: str = "",
+                  vid: int | None = None, pid: int | None = None) -> PortInfo:
+    """Bir seri portu ESP32 firmware bağlantısı açısından sınıflandırır."""
+    blob = f"{description} {manufacturer} {hwid}".lower()
+    if any(k in blob for k in _BT_KEYWORDS):
+        return PortInfo(
+            device=device, description=description, manufacturer=manufacturer, hwid=hwid,
+            vid=vid, pid=pid, kind="bluetooth", badge="Bluetooth",
+            hint="Bluetooth virtual port — not an ESP32 USB-serial cable.",
+        )
+    if vid in _UART_BRIDGE_VIDS or any(k in blob for k in _UART_KEYWORDS):
+        return PortInfo(
+            device=device, description=description, manufacturer=manufacturer, hwid=hwid,
+            vid=vid, pid=pid, kind="esp32_uart", badge="ESP32 UART ✓",
+            hint="Recommended ESP32 UART port (921600 baud) — ready to connect.",
+        )
+    if vid == _ESPRESSIF_VID or any(k in blob for k in _NATIVE_USB_KEYWORDS):
+        return PortInfo(
+            device=device, description=description, manufacturer=manufacturer, hwid=hwid,
+            vid=vid, pid=pid, kind="esp32_native_usb", badge="Native USB ⚠",
+            hint="⚠ ESP32-S3 'USB' port detected: use the board's 'COM' (UART) port for reference firmware.",
+        )
+    return PortInfo(
+        device=device, description=description, manufacturer=manufacturer, hwid=hwid,
+        vid=vid, pid=pid, kind="other", badge="",
+        hint="Serial port — select 921600 baud and click Connect (use 'COM' port on ESP32-S3).",
+    )
 
 
 class Transport(ABC):
@@ -48,6 +100,25 @@ class SerialTransport(Transport):
         from serial.tools import list_ports
         return [(p.device, p.description) for p in list_ports.comports()]
 
+    @staticmethod
+    def list_port_infos() -> list[PortInfo]:
+        """Portları ESP32 UART köprüleri en üstte, Bluetooth portları en altta olacak şekilde döner."""
+        from serial.tools import list_ports
+        infos = [
+            classify_port(
+                p.device,
+                p.description or "",
+                manufacturer=getattr(p, "manufacturer", "") or "",
+                hwid=getattr(p, "hwid", "") or "",
+                vid=getattr(p, "vid", None),
+                pid=getattr(p, "pid", None),
+            )
+            for p in list_ports.comports()
+        ]
+        order = {"esp32_uart": 0, "other": 1, "esp32_native_usb": 2, "bluetooth": 3}
+        infos.sort(key=lambda info: (order.get(info.kind, 1), info.device))
+        return infos
+
     def open(self) -> None:
         import serial
         ser = serial.Serial()
@@ -84,7 +155,7 @@ class SimTransport(Transport):
     def __init__(self, device=None):
         from .mock_device import MockDevice
         self.device = device or MockDevice()
-        self.name = "Sanal ESP32 (simülasyon)"
+        self.name = "Virtual ESP32 (Simulation)"
         self._rx: "queue.Queue[bytes]" = queue.Queue()
         self._open = False
 

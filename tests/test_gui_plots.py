@@ -86,8 +86,13 @@ def test_simulation_run_populates_energy_summary_and_playback(qapp):
     expected = [energy(real, th, dth) for th, dth in zip(r.th, r.s[:, 3])]
     np.testing.assert_allclose(actual, expected)
     assert page.slider.maximum() == len(r.t) - 1
-    assert "İlk dengeleme zamanı" in page.info.text()
-    assert len(page.cursor) == 5
+    assert "First settling time" in page.info.text()
+    assert len(page.cursor) == 7   # theta, x, velocity, u, energy, mode, gyro (phase zaman serisi değil)
+    assert page.plot_stack.panel("phase").cursor is None
+    _, dth_data = page.c_dth.getData()
+    _, dx_data = page.c_dx.getData()
+    np.testing.assert_allclose(dth_data, r.s[:, 3])
+    np.testing.assert_allclose(dx_data, r.s[:, 1])
     page.close()
 
 
@@ -104,7 +109,7 @@ def test_simulation_matlab_compatible_mode(qapp):
     assert r is not None and r.stop_reason in ("time", "rail", "angle")
     assert np.diff(r.t) == pytest.approx(0.0025)
     text = page.info.text()
-    assert "Matlab uyumlu deneme" in text and "K (θ sola +, Matlab ile aynı işaret)" in text
+    assert "MATLAB-compatible run" in text and "K (θ +left, same sign as MATLAB)" in text
     assert page.slider.maximum() == len(r.t) - 1
     page.matlab_cb.setChecked(False)
     assert page.swing_cb.isEnabled()
@@ -142,15 +147,15 @@ def test_matlab_mode_reproduces_matlab_K_with_matlab_settings(qapp):
     page.th0.setValue(10.0)
     page.T.setValue(0.5)
     page.run()
-    line = next(s for s in page.info.text().splitlines() if s.startswith("K (θ sola +"))
+    line = next(s for s in page.info.text().splitlines() if s.startswith("K (θ +left"))
     K_shown = [float(v) for v in line.split("[")[1].rstrip("]").split(",")]
     assert K_shown == pytest.approx(MATLAB_K_REFERENCE, abs=0.01)
     assert page.result.s[0][2] == pytest.approx(math.radians(10.0))
     page.matlab_ref_cb.setChecked(False)
     page.run()
     text = page.info.text()
-    assert "Matlab'ın K'sı DEĞİL" in text
-    line = next(s for s in text.splitlines() if s.startswith("K (θ sola +"))
+    assert "not MATLAB's K" in text
+    line = next(s for s in text.splitlines() if s.startswith("K (θ +left"))
     K_proj = [float(v) for v in line.split("[")[1].rstrip("]").split(",")]
     assert K_proj != pytest.approx(MATLAB_K_REFERENCE, abs=0.5)
     page.close()
@@ -188,5 +193,5 @@ def test_mode_axis_lists_every_mode(qapp):
     setup_mode_axis(plot.getPlotItem())
     ticks = dict(plot.getPlotItem().getAxis("left")._tickLevels[0])
     assert set(ticks) == set(MODE_CODES.values())
-    assert ticks[MODE_CODES[Mode.FRICTION]] == "SÜRT" and ticks[MODE_CODES[Mode.STEP]] == "BASAMAK"
+    assert ticks[MODE_CODES[Mode.FRICTION]] == "FRIC" and ticks[MODE_CODES[Mode.STEP]] == "STEP"
     assert plot.getPlotItem().getViewBox().viewRange()[1][1] >= max(MODE_CODES.values())

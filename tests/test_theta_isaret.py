@@ -253,7 +253,7 @@ def test_device_reports_theta_convention_and_old_firmware_gets_no_gain():
         st.log.disconnect(logs.append)
         assert ("set_gain" in st.reader.sent) == gain_sent, info
         assert "set_param" in st.reader.sent                       # swing-up anahtarı her durumda gider
-        assert any("θ kuralı" in m for m in logs) == (not gain_sent)
+        assert any("θ convention" in m for m in logs) == (not gain_sent)
         assert st.get_metadata()["cihaz_theta_pozitif"] == ("sol" if gain_sent else "sag")   # kayıt başlığı
     st.set_reader(_Reader())
     assert st.get_metadata()["cihaz_theta_pozitif"] is None            # bilgi yok: kayıt başlatılmaz (live_tab)

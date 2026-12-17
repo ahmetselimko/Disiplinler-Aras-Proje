@@ -169,9 +169,9 @@ def test_compute_trial_summary():
 
     lines = summary.format_lines(rail_half=0.4, u_max=12.0)
     text = "\n".join(lines)
-    assert "İlk dengeleme zamanı" in text
-    assert "Giriş sınırında geçen süre" in text
-    assert "Maksimum araba hareketi" in text
+    assert "First settling time" in text
+    assert "Time at input saturation" in text
+    assert "Peak cart travel" in text
 
 
 def test_recorder_contains_all_settings(tmp_path):
@@ -223,6 +223,6 @@ def test_design_changes_during_recording_keep_new_qr_and_ts(tmp_path):
 def test_end_reason_not_repeated_when_same_as_final_mode():
     from pendulum_lab.analysis.summary import TrialSummary
     lines = TrialSummary(final_mode="IDLE", end_reason="IDLE").format_lines()
-    assert sum(line.startswith(("Son mod", "Bitiş")) for line in lines) == 1
-    lines = TrialSummary(final_mode="IDLE", end_reason="Simülasyon sıfırlandı").format_lines()
-    assert "Bitiş: Simülasyon sıfırlandı" in lines
+    assert sum(line.startswith(("Final mode", "Ended")) for line in lines) == 1
+    lines = TrialSummary(final_mode="IDLE", end_reason="Simulation reset").format_lines()
+    assert "Ended: Simulation reset" in lines

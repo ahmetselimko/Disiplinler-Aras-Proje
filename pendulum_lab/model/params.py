@@ -80,7 +80,8 @@ class PendulumParams:
     l: float = 0.3          # pivot → sarkaç ağırlık merkezi [m]
     I: float = 0.0          # sarkacın KENDİ ağırlık merkezi etrafındaki ataleti [kg·m^2]
     b: float = 0.1          # araba viskoz sürtünmesi [N·s/m]
-    c: float = 0.0005       # pivot sürtünmesi [N·m·s/rad]
+    c: float = 0.0005       # pivot viskoz sürtünmesi [N·m·s/rad]
+    c_coulomb: float = 0.0  # pivot Coulomb (kuru) sürtünme torku T_piv [N·m] (0 = ihmal)
     g: float = 9.81
     rail_half: float = 0.40  # rayın yarı boyu (orta → limit switch) [m]
     u_max: float = 12.0     # giriş doyumu (N, V veya m/s^2)
@@ -88,6 +89,8 @@ class PendulumParams:
     motor: MotorParams = field(default_factory=MotorParams)
     note: str = "YER TUTUCU DEĞERLER — mekatronik ekibinden gerçek değerler gelince güncellenecek"
     placeholder: bool = True  # ölçülmüş değerler girilince False; True iken arayüz gerçek karta K'yı onaysız göndermez
+    L_rod: float | None = None              # görsel toplam çubuk boyu [m] (None ise çizimde l kullanılır)
+    encoder_m_per_tick: float | None = None  # ölçülmüş araba enkoderi ölçeği [m/tik] (None ise motor/kasnaktan hesaplanır)
 
     def __post_init__(self):
         if self.input_mode not in INPUT_MODES:
@@ -99,8 +102,21 @@ class PendulumParams:
                 raise ValueError(f"{name} pozitif olmalı")
         if self.I < 0:
             raise ValueError("I negatif olamaz")
+        if self.c_coulomb < 0:
+            raise ValueError("c_coulomb negatif olamaz")
+        if self.L_rod is not None and self.L_rod <= 0:
+            raise ValueError("L_rod pozitif olmalı")
+        if self.L_rod is not None and self.L_rod + 1e-9 < self.l:
+            raise ValueError(f"L_rod ({self.L_rod} m) ağırlık merkezi mesafesinden l ({self.l} m) küçük olamaz")
+        if self.encoder_m_per_tick is not None and self.encoder_m_per_tick <= 0:
+            raise ValueError("encoder_m_per_tick pozitif olmalı")
         if self.input_mode == "voltage" and self.u_max > self.motor.V_max + 1e-9:
             raise ValueError(f"u_max ({self.u_max} V) besleme gerilimini ({self.motor.V_max} V) aşamaz")
+
+    @property
+    def visual_length(self) -> float:
+        """Animasyonda çizilecek toplam çubuk boyu [m] (L_rod tanımlıysa L_rod, değilse l)."""
+        return self.L_rod if self.L_rod is not None else self.l
 
     @property
     def M_eff(self) -> float:
@@ -128,7 +144,13 @@ class PendulumParams:
         return math.sqrt(self.m * self.g * self.l / self.J)
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        d = asdict(self)
+        for opt in ("L_rod", "encoder_m_per_tick"):
+            if d.get(opt) is None:
+                d.pop(opt, None)
+        if d.get("c_coulomb", 0.0) == 0.0:
+            d.pop("c_coulomb", None)
+        return d
 
     @classmethod
     def from_dict(cls, d: dict) -> "PendulumParams":

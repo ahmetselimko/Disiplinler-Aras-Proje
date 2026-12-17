@@ -39,22 +39,19 @@ LINK_TIMEOUT_S = 1.0
 
 # Arayüzde olay günlüğüne eklenen kısa açıklamalar (docs/protokol.md §3.2 ile aynı anlam)
 FAULT_REASON_TEXT = {
-    "limit": "uç sensörüne gelindi (END_SENSORS 2'de iç kademe optik)",
-    "hard_limit": "dış kademe mikro switch'e çarpıldı: optik kaçırılmış ya da arızalı olabilir; arabayı elle "
-                  "uçtan uzaklaştırıp sensörleri kontrol edin",
-    "rail": "yazılımsal ray sınırı",
-    "homing_overrun": "homing sırasında mikro switch'e gelindi: optik (homing referansı) görmedi; kablo ve "
-                      "hizayı kontrol edin",
-    "homing_wrong_side": "homing yanlış uca gitti: motor ya da enkoder yönü ters",
-    "homing_runaway": "homing'de araba hızlanarak kaçtı: motor ya da enkoder yönü ters",
-    "homing_switch": "homing referans sensörü hep etkin okunuyor (kopuk kablo / takılı sensör)",
-    "homing_timeout": "homing süre sınırını aştı",
-    "homing_travel": "homing'de beklenenden uzun yol gidildi",
+    "limit": "end-stop sensor triggered (inner optical stage if END_SENSORS=2)",
+    "hard_limit": "outer micro-switch hit: optical sensor may have missed or failed; move cart off the switch by hand and inspect sensors",
+    "rail": "software rail limit",
+    "homing_overrun": "hit micro-switch during homing: optical reference did not trigger; check wiring and alignment",
+    "homing_wrong_side": "homing moved to wrong end: motor or encoder polarity is inverted",
+    "homing_runaway": "cart accelerated away during homing: motor or encoder polarity is inverted",
+    "homing_switch": "homing reference sensor stuck active (broken wire / jammed switch)",
+    "homing_timeout": "homing exceeded time limit",
+    "homing_travel": "homing exceeded expected travel distance",
 }
 EVENT_TEXT = {
-    "sensor_mismatch": "UYARI: mikro switch basıldı ama aynı taraftaki optik görmüyor: optik arızalı ya da "
-                       "kaymış olabilir; denemeden önce kontrol edin",
-    "step": "basamak testi sonucu (ok=True ise kayıt tools/sistem_tanilama.py araba ile çözümlenir)",
+    "sensor_mismatch": "WARNING: micro-switch pressed while optical sensor on the same side is inactive; inspect before running",
+    "step": "step test result (if ok=True, analyze recording with tools/sistem_tanilama.py)",
 }
 # yalnız sanal ESP32'de geçerli komutlar (firmware'de yok): dürt, fiziği dondur/sürdür, başlangıç durumuna dön
 SIM_ONLY_COMMANDS = ("kick", "pause", "reset")

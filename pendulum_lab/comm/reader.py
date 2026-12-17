@@ -18,6 +18,13 @@ import numpy as np
 from ..control.supervisor import MODE_CODES, Mode
 from ..analysis.summary import LiveTrialTracker
 from . import protocol as P
+from .rig_protocol import (
+    PROTOCOL_JSON,
+    PROTOCOL_RIG_CSV,
+    RigCsvParser,
+    encode_rig_command,
+    looks_like_rig_line,
+)
 from .transport import Transport
 
 # "gy": MPU6050 açısal hızı (#50 Aşama 5); telemetride yoksa NaN (CSV'de boş). Eski kayıtlarda sütun yok.
@@ -73,11 +80,23 @@ class RingBuffer:
 
 class TelemetryReader:
     def __init__(self, transport: Transport, capacity: int = 120_000, u_max: float = 12.0,
-                 heartbeat_s: float | None = None):
+                 heartbeat_s: float | None = None, protocol_mode: str = PROTOCOL_JSON,
+                 defer_heartbeat: bool = False):
         self.transport = transport
-        # bağlantı bekçisi: hb bu thread'den gönderilir; arayüzün ana thread'i uzun bir hesapla (Analiz,
-        # Kayıt Oynatma) donsa bile cihaz motoru kesmez. Program kapanır / USB koparsa hb de kesilir.
-        self.heartbeat_s = heartbeat_s
+        if protocol_mode not in (PROTOCOL_JSON, PROTOCOL_RIG_CSV):
+            raise ValueError(f"bilinmeyen protocol_mode: {protocol_mode!r}")
+        self.protocol_mode = protocol_mode
+        self._rig_parser = RigCsvParser() if protocol_mode == PROTOCOL_RIG_CSV else None
+        # bağlantı bekçisi: yalnız JSON protokolünde; Gerçek Rig (SwingUp_LQR_Final) tek-tuş okuduğu için
+        # JSON hb asla gönderilmez. defer_heartbeat=True iken gerçek seri portta karşı tarafın JSON konuştuğu
+        # doğrulanana kadar hb gönderilmez (tek-tuş firmware'de 'h'/'b'/'c' tetiklenmesini önler).
+        self.heartbeat_s = None if protocol_mode == PROTOCOL_RIG_CSV else heartbeat_s
+        self._json_confirmed = (protocol_mode != PROTOCOL_JSON) or (not defer_heartbeat)
+        self.protocol_mismatch_detected = False
+        self.last_rx_monotonic = 0.0
+        self._rig_msg_win_t0 = 0.0
+        self._rig_msg_win_count = 0
+        self._rig_msg_suppressed = 0
         self._hb_last = 0.0
         self.trials = LiveTrialTracker(u_max=u_max)
         self._command_lock = threading.Lock()
@@ -121,6 +140,32 @@ class TelemetryReader:
 
     def send(self, cmd: str, **fields) -> None:
         """GUI'den komut gönder (yazma thread-güvenli)."""
+        if self.protocol_mode == PROTOCOL_RIG_CSV:
+            encoded, rig_ch, reject = encode_rig_command(cmd, **fields)
+            if encoded is None:
+                if reject is not None:
+                    self.messages.put(P.Ack(cmd, ok=False, msg=reject))
+                return
+            with self._command_lock:
+                # Önce gerçekten yaz; yazma başarısız olursa mod etiketi ve kayıt kirlenmesin
+                self.transport.write(encoded)
+                if rig_ch and self._rig_parser is not None:
+                    self._rig_parser.note_command(rig_ch)
+                for sink in list(self.sinks):
+                    if hasattr(sink, "write_event"):
+                        try:
+                            sink.write_event("command_sent", {"cmd": cmd, "rig_ch": rig_ch, "fields": fields,
+                                             "t": self.last.t if self.last is not None else None})
+                        except Exception as exc:
+                            self._sink_failed(sink, exc)
+            return
+        if self.protocol_mismatch_detected:
+            if cmd != "hb":
+                self.messages.put(P.Ack(
+                    cmd, ok=False,
+                    msg="Protocol mismatch: Real Rig (CSV/#) stream detected on port; JSON command blocked.",
+                ))
+            return
         encoded = P.encode_command(cmd, **fields)
         if cmd == "hb":                    # bağlantı bekçisi: yanıtı yok, kayda ve bekleyenlere yazılmaz
             with self._command_lock:
@@ -158,7 +203,9 @@ class TelemetryReader:
         pending = b""
         try:
             while self._running:
-                if self.heartbeat_s is not None and time.perf_counter() - self._hb_last >= self.heartbeat_s:
+                if (self.heartbeat_s is not None and self._json_confirmed
+                        and not self.protocol_mismatch_detected
+                        and time.perf_counter() - self._hb_last >= self.heartbeat_s):
                     self._hb_last = time.perf_counter()
                     self.send("hb")
                 data = self.transport.read(0.05)
@@ -175,67 +222,103 @@ class TelemetryReader:
             self.error = e
             self._running = False
 
+    def _allow_rig_msg(self) -> bool:
+        """Yanlış baud / yoğun metin akışında UI logunun taşmaması için rig_msg hız sınırı (en çok 10/s)."""
+        now = time.monotonic()
+        if now - self._rig_msg_win_t0 >= 1.0:
+            self._rig_msg_win_t0 = now
+            self._rig_msg_win_count = 0
+            self._rig_msg_suppressed = 0
+        self._rig_msg_win_count += 1
+        if self._rig_msg_win_count <= 10:
+            return True
+        self._rig_msg_suppressed += 1
+        return False
+
     def _handle_lines(self, lines: list[bytes]):
         rows = []
         for line in lines:
             line = line.strip()
             if not line:
                 continue
-            if not line.startswith(b"{") and b"{" in line:
-                # ESP32 açılışta ROM mesajını 115200 baud'da basar; 921600'de bu çöp olarak görünür ve
-                # boot satırının başına yapışır. Çöpü at, JSON'u kurtar (yoksa boot olayı kaybolur).
-                line = line[line.index(b"{"):]
-            self.lines += 1
-            try:
-                msg = P.parse_line(line)
-            except P.ProtocolError:
-                self.parse_errors += 1
-                continue
-            if isinstance(msg, P.Telemetry):
-                self.trials.update(msg)
-                if msg.n >= 0:
-                    if self._last_n is not None and msg.n > self._last_n + 1:
-                        self.dropped += msg.n - self._last_n - 1
-                    self._last_n = msg.n
-                rows.append((msg.t, msg.x, msg.dx, msg.th, msg.dth, msg.u, _MODE_TO_CODE.get(msg.mode, -1.0),
-                             msg.gy if msg.gy is not None else math.nan))
-                self.last = msg
+            if self.protocol_mode == PROTOCOL_RIG_CSV:
+                self.lines += 1
+                parsed_msgs, is_err = self._rig_parser.parse_line_events(line)
+                if is_err:
+                    self.parse_errors += 1
+                if not parsed_msgs:
+                    continue
             else:
-                if isinstance(msg, P.Event) and msg.name == "boot":
-                    # cihaz yeniden başladı: zaman ekseni sıfırlandı → eski veriyle karıştırma
+                raw_orig = line
+                if not line.startswith(b"{") and b"{" in line:
+                    # ESP32 açılışta ROM mesajını 115200 baud'da basar; 921600'de bu çöp olarak görünür ve
+                    # boot satırının başına yapışır. Çöpü at, JSON'u kurtar (yoksa boot olayı kaybolur).
+                    line = line[line.index(b"{"):]
+                self.lines += 1
+                try:
+                    msg = P.parse_line(line)
+                    self._json_confirmed = True
+                    parsed_msgs = [msg]
+                except P.ProtocolError:
+                    self.parse_errors += 1
+                    if (not self._json_confirmed and not self.protocol_mismatch_detected
+                            and looks_like_rig_line(raw_orig)):
+                        self.protocol_mismatch_detected = True
+                        sample = raw_orig.decode("utf-8", errors="replace")[:80]
+                        self.messages.put(P.Event(
+                            "protocol_mismatch",
+                            {"expected": PROTOCOL_JSON, "detected": PROTOCOL_RIG_CSV, "sample": sample},
+                        ))
+                    continue
+            for msg in parsed_msgs:
+                if isinstance(msg, P.Telemetry):
+                    self.last_rx_monotonic = time.monotonic()
+                    self.trials.update(msg)
+                    if msg.n >= 0:
+                        if self._last_n is not None and msg.n > self._last_n + 1:
+                            self.dropped += msg.n - self._last_n - 1
+                        self._last_n = msg.n
+                    rows.append((msg.t, msg.x, msg.dx, msg.th, msg.dth, msg.u, _MODE_TO_CODE.get(msg.mode, -1.0),
+                                 msg.gy if msg.gy is not None else math.nan))
+                    self.last = msg
+                else:
+                    if isinstance(msg, P.Event) and msg.name == "rig_msg" and not self._allow_rig_msg():
+                        continue
+                    if isinstance(msg, P.Event) and msg.name == "boot":
+                        # cihaz yeniden başladı: zaman ekseni sıfırlandı → eski veriyle karıştırma
+                        self._flush(rows)
+                        rows = []
+                        self.buffer.clear()
+                        self._last_n = None
+                        self.trials.finish("Device rebooted")
+                        with self._command_lock:
+                            self._pending_commands.clear()
+                        self.applied_settings = {}
+                    if isinstance(msg, P.Ack):
+                        with self._command_lock:
+                            request = match_ack(self._pending_commands, msg.cmd)
+                        if request is not None and msg.ok:
+                            fields = request[1]
+                            if msg.cmd in ("set_param", "set_gain"):
+                                self.applied_settings = {**self.applied_settings, **fields}
+                                if msg.cmd == "set_gain" and "Ki" not in fields:
+                                    self.applied_settings.pop("Ki", None)   # Ki'siz set_gain = LQR (cihaz Ki'yi 0 yapar)
+                            if msg.cmd == "set_param" and "u_max" in fields:
+                                self.trials.set_u_max(float(fields["u_max"]))
+                            elif msg.cmd == "pause":
+                                self.trials.set_paused(bool(fields.get("on", 1)))
+                            elif msg.cmd == "reset":
+                                self.trials.finish("Simulation reset")
+                    # Record ACKs/events in stream order, after preceding telemetry.
                     self._flush(rows)
                     rows = []
-                    self.buffer.clear()
-                    self._last_n = None
-                    self.trials.finish("Cihaz yeniden başladı")
-                    with self._command_lock:
-                        self._pending_commands.clear()
-                    self.applied_settings = {}
-                if isinstance(msg, P.Ack):
-                    with self._command_lock:
-                        request = match_ack(self._pending_commands, msg.cmd)
-                    if request is not None and msg.ok:
-                        fields = request[1]
-                        if msg.cmd in ("set_param", "set_gain"):
-                            self.applied_settings = {**self.applied_settings, **fields}
-                            if msg.cmd == "set_gain" and "Ki" not in fields:
-                                self.applied_settings.pop("Ki", None)   # Ki'siz set_gain = LQR (cihaz Ki'yi 0 yapar)
-                        if msg.cmd == "set_param" and "u_max" in fields:
-                            self.trials.set_u_max(float(fields["u_max"]))
-                        elif msg.cmd == "pause":
-                            self.trials.set_paused(bool(fields.get("on", 1)))
-                        elif msg.cmd == "reset":
-                            self.trials.finish("Simülasyon sıfırlandı")
-                # Record ACKs/events in stream order, after preceding telemetry.
-                self._flush(rows)
-                rows = []
-                for sink in list(self.sinks):
-                    if hasattr(sink, "record_message"):
-                        try:
-                            sink.record_message(msg)
-                        except Exception as exc:
-                            self._sink_failed(sink, exc)
-                self.messages.put(msg)
+                    for sink in list(self.sinks):
+                        if hasattr(sink, "record_message"):
+                            try:
+                                sink.record_message(msg)
+                            except Exception as exc:
+                                self._sink_failed(sink, exc)
+                    self.messages.put(msg)
         self._flush(rows)
 
     def _flush(self, rows):

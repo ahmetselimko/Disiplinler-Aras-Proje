@@ -268,7 +268,7 @@ def test_replay_warns_about_kick_during_trial(tmp_path):
         {"_row": 1, "kind": "command_sent", "cmd": "reset"},        # denemeden önce: sayılmaz
         {"_row": 7, "kind": "command_sent", "cmd": "set_param"},
     ])
-    assert _sim_actions_between(session, 2, 10) == ["dürtme", "duraklatma"]
+    assert _sim_actions_between(session, 2, 10) == ["push", "pause"]
 
 
 # ------------------------------------------------------------------ ikinci tur (dış inceleme)
@@ -374,7 +374,7 @@ def test_record_start_failure_is_reported_not_raised(qapp, monkeypatch):
     tab.b_rec.setChecked(True)
     tab.toggle_record(True)
     assert st.recorder is None and not tab.b_rec.isChecked()
-    assert any("Kayıt başlatılamadı" in m for m in logs)
+    assert any("Could not start recording" in m for m in logs)
 
 
 def test_save_and_export_failures_show_warning(qapp, monkeypatch, tmp_path):
@@ -392,7 +392,7 @@ def test_save_and_export_failures_show_warning(qapp, monkeypatch, tmp_path):
     monkeypatch.setattr(design_tab, "write_gains_header", boom)
     tab.save()
     tab.export()
-    assert warned == ["Kaydedilemedi", "gains.h yazılamadı"]
+    assert warned == ["Save failed", "Could not write gains.h"]
 
 
 def test_excepthook_keeps_app_alive(qapp, monkeypatch):
@@ -471,7 +471,7 @@ def test_excepthook_logs_every_error_to_panel_and_file(qapp, monkeypatch, tmp_pa
     text = log_path.read_text(encoding="utf-8")
     assert all(m in text for m in ("ilk", "ikinci", "üçüncü"))
     assert any("ikinci" in m for m in logs) and any("üçüncü" in m for m in logs)
-    assert any("2 hata daha" in m for m in logs)
+    assert any("2 additional error(s)" in m for m in logs)
 
 
 # ------------------------------------------------------------------ üçüncü tur (bağımsız inceleme, 23.11.2026)
@@ -614,10 +614,10 @@ def test_status_bar_marks_k_not_on_device(qapp):
     win = MainWindow(st)
     st.set_reader(SimpleNamespace(applied_settings={"K": [0.0, 0.0, 0.0, 0.0]}, error=None))
     win._update_k_label()
-    assert "gönderilmedi" in win.s_K.text()
+    assert "not sent to device" in win.s_K.text()
     st.reader.applied_settings = {"K": list(st.K)}
     win._update_k_label()
-    assert "gönderilmedi" not in win.s_K.text()
+    assert "not sent to device" not in win.s_K.text()
     st.reader = None
     win.timer.stop()
     win.close()
@@ -677,7 +677,7 @@ def test_replay_warns_when_real_board_never_acknowledged_k(tmp_path):
 
 def test_placeholder_messages_mention_swingup_is_still_sent():
     for f in ("gui/state.py", "gui/connection_panel.py"):
-        assert "swing-up açık/kapalı" in (ROOT / f).read_text(encoding="utf-8")
+        assert "swing-up on/off" in (ROOT / f).read_text(encoding="utf-8")
 
 
 # ------------------------------------------------------------------ tam proje denetimi (25.11.2026)
@@ -710,7 +710,7 @@ def test_ping_reports_angle_calibration_and_gui_warns():
     logs = []
     st.log.connect(logs.append)
     st.on_device_info({"Ts": 0.002, "fw": "x", "theta": "sol", "angle_ok": False})
-    assert any("açı kalibrasyonu BAŞARISIZ" in m for m in logs)
+    assert any("angle calibration FAILED" in m for m in logs)
 
 
 def test_clamped_xref_is_accepted_for_awkward_rail_lengths():

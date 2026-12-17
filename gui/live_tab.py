@@ -13,6 +13,7 @@ from PyQt5 import QtCore, QtWidgets
 
 from pendulum_lab.comm import protocol as P
 from pendulum_lab.comm.reader import COLUMNS
+from pendulum_lab.comm.rig_protocol import RIG_COMMANDS
 from pendulum_lab.comm.transport import SimTransport
 from pendulum_lab.control import step_test as ST
 
@@ -20,7 +21,8 @@ ST_TELEMETRY_HZ = 500         # basamak testinde telemetri hızı (her kontrol a
 DEFAULT_TELEMETRY_HZ = 200    # firmware varsayılanı (protokol §3.1)
 from pendulum_lab.recorder import Recorder
 
-from .widgets import MODE_COLORS, MODE_TR, PendulumView, mono_font, push_with_confirm, setup_mode_axis, spin
+from .plot_registry import PlotFrame, PlotStack, default_plot_specs
+from .widgets import MODE_COLORS, MODE_TR, PendulumView, mono_font, push_with_confirm, spin
 
 C = {name: i for i, name in enumerate(COLUMNS)}
 STOPPED_COLOR = "#5d6d7e"   # DURDUR'dan sonraki IDLE ("Durduruldu")
@@ -32,68 +34,56 @@ class LiveTab(QtWidgets.QWidget):
         self.state = state
         root = QtWidgets.QHBoxLayout(self)
 
-        # ---- sol: kayan grafikler
-        self.glw = pg.GraphicsLayoutWidget()
-        self.p_th = self.glw.addPlot(row=0, col=0, title="Sarkaç açısı θ [°]  (0 = dik, + sola)")
-        self.p_x = self.glw.addPlot(row=1, col=0, title="Araba konumu x [m]")
-        self.p_u = self.glw.addPlot(row=2, col=0, title="Kontrol girişi u")
-        self.p_e = self.glw.addPlot(row=3, col=0, title="Sarkaç enerjisi E [J]  (0 = dik)")
-        self.p_m = self.glw.addPlot(row=4, col=0, title="Kontrolcü modu  (3 = swing-up, 4 = LQR)")
-        # MPU6050 (#50 Aşama 5): telemetride "gy" varsa görünür; yoksa gizli
-        self.p_w = self.glw.addPlot(row=5, col=0, title="θ̇ [rad/s]: AS5600 türevi (PC) / jiroskop / kullanılan")
-        self.p_w.addLegend(offset=(5, 5))
-        self.p_w.hide()
-        for pl in (self.p_th, self.p_x, self.p_u, self.p_e, self.p_m, self.p_w):
-            pl.showGrid(x=True, y=True, alpha=0.25)
-            pl.setClipToView(True)
-            pl.setDownsampling(auto=True, mode="peak")
-            pl.enableAutoRange(axis="y")
-        for pl in (self.p_x, self.p_u, self.p_e, self.p_m, self.p_w):
-            pl.setXLink(self.p_th)
-        self.p_m.setLabel("bottom", "zaman [s] (0 = şimdi)")
-        self.c_th = self.p_th.plot(pen=pg.mkPen("#2980b9", width=2))
-        self.c_x = self.p_x.plot(pen=pg.mkPen("#16a085", width=2))
-        self.c_u = self.p_u.plot(pen=pg.mkPen("#c0392b", width=1.5))
-        self.c_e = self.p_e.plot(pen=pg.mkPen("#e67e22", width=1.8))
-        self.c_m = self.p_m.plot(pen=pg.mkPen("#8e44ad", width=2), stepMode="left")
-        # "peak" seyreltme kesikli mod değerleri arasında olmayan ara değerler üretebilir
-        self.c_m.setDownsampling(ds=1, auto=False)
-        self.c_w_diff = self.p_w.plot(pen=pg.mkPen("#95a5a6", width=1), name="AS5600 türevi")
-        self.c_w_gyro = self.p_w.plot(pen=pg.mkPen("#e67e22", width=1.5), name="jiroskop")
-        self.c_w_used = self.p_w.plot(pen=pg.mkPen("#2980b9", width=2), name="kullanılan (dth)")
-
-        self.p_e.addItem(pg.InfiniteLine(angle=0, pen=pg.mkPen("#27ae60", style=QtCore.Qt.DashLine)))
-        setup_mode_axis(self.p_m)
-
-        self.catch_lines = [pg.InfiniteLine(angle=0, pen=pg.mkPen("#27ae60", style=QtCore.Qt.DashLine))
-                            for _ in range(2)]
-        for ln in self.catch_lines:
-            self.p_th.addItem(ln)
-        self.rail_lines = [pg.InfiniteLine(angle=0, pen=pg.mkPen("#c0392b", style=QtCore.Qt.DashLine))
-                           for _ in range(2)]
-        for ln in self.rail_lines:
-            self.p_x.addItem(ln)
-        root.addWidget(self.glw, 3)
+        # ---- sol: genişletilebilir kayan grafikler (Grafikler menüsünden dinamik aç/kapa)
+        self.plot_stack = PlotStack(
+            default_plot_specs("live"),
+            x_label="time [s] (0 = now)",
+            live_mode=True,
+            with_cursor=False,
+            tab_name="live",
+        )
+        self.glw = self.plot_stack.glw
+        # Geriye uyumlu kısa adlar (mevcut testler ve araçlar için)
+        self.p_th = self.plot_stack.panel("theta").plot
+        self.p_x = self.plot_stack.panel("x").plot
+        self.p_v = self.plot_stack.panel("velocity").plot
+        self.p_u = self.plot_stack.panel("u").plot
+        self.p_e = self.plot_stack.panel("energy").plot
+        self.p_m = self.plot_stack.panel("mode").plot
+        self.p_w = self.plot_stack.panel("gyro").plot
+        self.c_th = self.plot_stack.panel("theta").curves["th"]
+        self.c_x = self.plot_stack.panel("x").curves["x"]
+        self.c_dth = self.plot_stack.panel("velocity").curves["dth"]
+        self.c_dx = self.plot_stack.panel("velocity").curves["dx"]
+        self.c_u = self.plot_stack.panel("u").curves["u"]
+        self.c_e = self.plot_stack.panel("energy").curves["e"]
+        self.c_m = self.plot_stack.panel("mode").curves["m"]
+        self.c_w_diff = self.plot_stack.panel("gyro").curves["diff"]
+        self.c_w_gyro = self.plot_stack.panel("gyro").curves["gyro"]
+        self.c_w_used = self.plot_stack.panel("gyro").curves["used"]
+        self.catch_lines = self.plot_stack.panel("theta").extras["catch_lines"]
+        self.rail_lines = self.plot_stack.panel("x").extras["rail_lines"]
+        root.addWidget(self.plot_stack, 3)
 
         # ---- sağ: animasyon + komutlar
         right = QtWidgets.QVBoxLayout()
         root.addLayout(right, 2)
-        self.mode_lbl = QtWidgets.QLabel("BAĞLI DEĞİL")
+        self.mode_lbl = QtWidgets.QLabel("DISCONNECTED")
         self.mode_lbl.setAlignment(QtCore.Qt.AlignCenter)
         self.mode_lbl.setMinimumHeight(44)
         self._set_mode_style("#bdc3c7")
         right.addWidget(self.mode_lbl)
-        self.view = PendulumView(state.p.rail_half, state.p.l)
+        self.view = PendulumView(state.p.rail_half, state.p.visual_length, com_length=state.p.l)
         self.view.setMinimumHeight(220)
         right.addWidget(self.view, 2)
         self.values = QtWidgets.QLabel("—")
         self.values.setFont(mono_font())
         right.addWidget(self.values)
 
-        self.summary_box = QtWidgets.QGroupBox("Sonuç Özeti")
+        self.summary_box = QtWidgets.QGroupBox("Trial Summary")
         summary_l = QtWidgets.QVBoxLayout(self.summary_box)
         summary_l.setContentsMargins(6, 4, 6, 4)
-        self.summary_lbl = QtWidgets.QLabel("Deneme bekleniyor (BAŞLAT ile başlar)")
+        self.summary_lbl = QtWidgets.QLabel("Waiting for trial (starts on START)")
         self.summary_lbl.setFont(mono_font())
         self.summary_lbl.setWordWrap(True)
         summary_l.addWidget(self.summary_lbl)
@@ -103,52 +93,50 @@ class LiveTab(QtWidgets.QWidget):
         self._last_summary_render = 0.0
 
         btns = QtWidgets.QGridLayout()
-        self.b_home = QtWidgets.QPushButton("KALİBRE ET (Homing)")
-        self.b_home.setToolTip("Araba yavaşça sol limit switch'e gider, orayı ray ucu kabul eder ve ortaya döner")
-        self.b_push = QtWidgets.QPushButton("K'yı Cihaza Gönder")
-        self.b_start = QtWidgets.QPushButton("BAŞLAT")
-        self.b_stop = QtWidgets.QPushButton("DURDUR")
-        self.b_estop = QtWidgets.QPushButton("ACİL STOP  (Esc)")
+        self.b_home = QtWidgets.QPushButton("CALIBRATE (Homing)")
+        self.b_home.setToolTip("Finds rail limits and returns cart to center (two-sided homing on Real Rig, left limit on Virtual ESP32)")
+        self.b_push = QtWidgets.QPushButton("Send K to Device")
+        self.b_start = QtWidgets.QPushButton("START")
+        self.b_stop = QtWidgets.QPushButton("STOP")
+        self.b_estop = QtWidgets.QPushButton("EMERGENCY STOP  (Esc)")
         self.b_estop.setMinimumHeight(48)
         self.b_estop.setStyleSheet("QPushButton{background:#c0392b;color:white;font-weight:bold;font-size:14px}")
         self.b_start.setStyleSheet("QPushButton{background:#27ae60;color:white;font-weight:bold}")
-        self.b_calib = QtWidgets.QPushButton("Açı Sıfırla (calib)")
-        self.b_calib.setToolTip("Sarkaç aşağıda ve hareketsizken açı sıfırını yeniden bulur (yalnız IDLE)")
-        self.b_kick = QtWidgets.QPushButton("Dürt (yalnız simülasyon)")
-        self.b_kick.setToolTip("Aşağıdaki kuvveti verilen süre boyunca yatay uygular: sarkacın ağırlık merkezine "
-                               "veya arabaya (Matlab'daki \"Apply push\" arabaya uygular)")
+        self.b_calib = QtWidgets.QPushButton("Zero Angle (calib)")
+        self.b_calib.setToolTip("Re-zeros angle sensor with pendulum hanging still at bottom (IDLE only)")
+        self.b_kick = QtWidgets.QPushButton("Push (simulation only)")
+        self.b_kick.setToolTip("Applies the horizontal force below for the given duration: on the pendulum CoM "
+                               "or on the cart (matches MATLAB 'Apply push')")
         self.kick_at = QtWidgets.QComboBox()
-        self.kick_at.addItem("sarkaca", "pole")
-        self.kick_at.addItem("arabaya", "cart")
-        self.kick_at.setToolTip("sarkaca: ağırlık merkezine yatay kuvvet\n"
-                                "arabaya: arabaya yatay kuvvet (Matlab'daki \"Apply push\" ile aynı)")
+        self.kick_at.addItem("on pole", "pole")
+        self.kick_at.addItem("on cart", "cart")
+        self.kick_at.setToolTip("on pole: horizontal force at pendulum center of mass\n"
+                                "on cart: horizontal force on cart (same as MATLAB 'Apply push')")
         # varsayılan 1.2 N × 50 ms: eski sabit dürtmeyle (|θ̇|'ye ~1 rad/s) aynı büyüklükte
         self.kick_F = spin(1.2, -20.0, 20.0, 2, 0.5, "N")
-        self.kick_F.setToolTip("Dürtme kuvveti (+ : +x yönüne, yani sağa). Sarkaca sağa itme dik sarkacı sağa "
-                               "(θ < 0), arabaya sağa itme sola (θ > 0) yatırır")
+        self.kick_F.setToolTip("Push force (+ : toward +x / right). Pushing pole right tilts it right "
+                               "(θ < 0); pushing cart right tilts upright pole left (θ > 0)")
         self.kick_dur = spin(50.0, 1.0, 2000.0, 0, 10.0, "ms")
-        self.kick_dur.setToolTip("Dürtme süresi")
-        self.b_friction = QtWidgets.QPushButton("Sürtünme Ölç")
-        self.b_friction.setToolTip("KALİBRE ET'ten sonra, sarkaç aşağıda dururken: araba iki yönde ~8 cm'er "
-                                   "gider, motor + kayış sürtünmesini gerilim olarak ölçer")
-        self.b_step = QtWidgets.QPushButton("Basamak Testi")
-        self.b_step.setToolTip("Sistem tanılama (docs/sistem_tanilama.md): KALİBRE ET'ten sonra, sarkaç aşağıda "
-                               "dururken motora açık çevrim +V, sonra −V basamağı uygular. Önce kaydı başlatın; "
-                               "kayıt tools/sistem_tanilama.py ile çözümlenir")
+        self.kick_dur.setToolTip("Push duration")
+        self.b_friction = QtWidgets.QPushButton("Measure Friction")
+        self.b_friction.setToolTip("After Homing, with pendulum hanging still: moves cart ~8 cm each way "
+                                   "to measure motor + belt Coulomb friction as voltage")
+        self.b_step = QtWidgets.QPushButton("Step Test")
+        self.b_step.setToolTip("System identification (docs/sistem_tanilama.md): applies open-loop +V then −V step. "
+                               "Start recording first; analyze with tools/sistem_tanilama.py")
         self.step_V = spin(3.0, ST.ST_V_MIN, ST.ST_V_MAX, 1, 0.5, "V")
-        self.step_V.setToolTip("Basamak gerilimi. α ile Coulomb sürtünmesini ayırmak için en az iki farklı değerle "
-                               "tekrarlayın (ör. 2, 3.5, 5 V)")
+        self.step_V.setToolTip("Step voltage. Repeat with at least two voltages (e.g. 2, 3.5, 5 V) to separate α and Coulomb friction")
         self.step_dur = spin(500.0, ST.ST_DUR_MIN * 1000, ST.ST_DUR_MAX * 1000, 0, 50.0, "ms")
-        self.step_dur.setToolTip(f"Her yöndeki basamak süresi (yol {ST.ST_TRAVEL * 100:.0f} cm'yi aşarsa erken biter)")
-        self.b_pause = QtWidgets.QPushButton("Duraklat")
+        self.step_dur.setToolTip(f"Step duration per direction (stops early if travel exceeds {ST.ST_TRAVEL * 100:.0f} cm)")
+        self.b_pause = QtWidgets.QPushButton("Pause")
         self.b_pause.setCheckable(True)
-        self.b_pause.setToolTip("Yalnız simülasyon: fizik ve kontrol donar, telemetri son değerlerle sürer")
-        self.b_reset = QtWidgets.QPushButton("Sıfırla")
-        self.b_reset.setToolTip("Yalnız simülasyon: BEKLEMEDE'ye döner, sarkaç θ₀ açısında durağan konur "
-                                "(kalibre edildiyse araba x = 0 noktasına)")
+        self.b_pause.setToolTip("Simulation only: freezes physics and control while telemetry continues")
+        self.b_reset = QtWidgets.QPushButton("Reset")
+        self.b_reset.setToolTip("Simulation only: returns to IDLE with pendulum stationary at θ₀ "
+                                "(and cart at x = 0 if homed)")
         self.th0 = spin(180.0, -180.0, 180.0, 0, 5, "°")
-        self.th0.setToolTip("Sıfırlamada başlangıç açısı θ₀ (0 = dik, + = sola yatık, 180 = aşağıda)")
-        self.b_rec = QtWidgets.QPushButton("● Kaydı Başlat")
+        self.th0.setToolTip("Initial reset angle θ₀ (0 = upright, + = leaning left, 180 = hanging down)")
+        self.b_rec = QtWidgets.QPushButton("● Start Recording")
         self.b_rec.setCheckable(True)
         btns.addWidget(self.b_home, 0, 0)
         btns.addWidget(self.b_push, 0, 1)
@@ -165,13 +153,13 @@ class LiveTab(QtWidgets.QWidget):
             reset_row.addWidget(w)
         btns.addLayout(reset_row, 5, 1)
         kick_row = QtWidgets.QHBoxLayout()
-        for w in (QtWidgets.QLabel("Dürtme kuvveti:"), self.kick_F, QtWidgets.QLabel("süre:"), self.kick_dur,
+        for w in (QtWidgets.QLabel("Push force:"), self.kick_F, QtWidgets.QLabel("duration:"), self.kick_dur,
                   self.kick_at):
             kick_row.addWidget(w)
         kick_row.addStretch(1)
         btns.addLayout(kick_row, 6, 0, 1, 2)
         step_row = QtWidgets.QHBoxLayout()
-        for w in (self.b_step, QtWidgets.QLabel("gerilim:"), self.step_V, QtWidgets.QLabel("süre:"), self.step_dur):
+        for w in (self.b_step, QtWidgets.QLabel("voltage:"), self.step_V, QtWidgets.QLabel("duration:"), self.step_dur):
             step_row.addWidget(w)
         step_row.addStretch(1)
         btns.addLayout(step_row, 7, 0, 1, 2)
@@ -179,26 +167,58 @@ class LiveTab(QtWidgets.QWidget):
 
         opts = QtWidgets.QHBoxLayout()
         self.xref = spin(0.0, -0.3, 0.3, 3, 0.01, "m")
-        self.b_xref = QtWidgets.QPushButton("x_ref gönder")
-        self.swing_cb = QtWidgets.QCheckBox("Swing-up açık")
+        self.b_xref = QtWidgets.QPushButton("Send x_ref")
+        self.swing_cb = QtWidgets.QCheckBox("Swing-up enabled")
         self.swing_cb.setChecked(True)
         self.window = spin(10.0, 1.0, 60.0, 0, 1, "s")
-        self.pause_cb = QtWidgets.QCheckBox("Dondur")
-        for w in (QtWidgets.QLabel("Hedef:"), self.xref, self.b_xref, self.swing_cb,
-                  QtWidgets.QLabel("Pencere:"), self.window, self.pause_cb):
+        self.pause_cb = QtWidgets.QCheckBox("Freeze")
+        for w in (QtWidgets.QLabel("Target:"), self.xref, self.b_xref, self.swing_cb,
+                  QtWidgets.QLabel("Window:"), self.window, self.pause_cb):
             opts.addWidget(w)
         right.addLayout(opts)
         gyro_row = QtWidgets.QHBoxLayout()          # MPU6050: yalnız telemetride "gy" varken görünür
         self.gyro_mix = spin(0.0, 0.0, 1.0, 2, 0.05)
-        self.gyro_mix.setToolTip("Jiroskop karışımı γ: θ̇ = γ·jiroskop + (1 − γ)·AS5600 türevi (yalnız Kalman bölgesi "
-                                 "dışında; dik bölgede Kalman aynen kalır). 0 = yalnız AS5600")
-        self.b_gyro_mix = QtWidgets.QPushButton("Karışımı gönder")
-        self.gyro_lbl = QtWidgets.QLabel("Jiroskop karışımı γ:")
+        self.gyro_mix.setToolTip("Gyro mix γ: θ̇ = γ·gyro + (1 − γ)·AS5600 diff (outside Kalman region; "
+                                 "Kalman remains active upright). 0 = AS5600 only")
+        self.b_gyro_mix = QtWidgets.QPushButton("Send mix")
+        self.gyro_lbl = QtWidgets.QLabel("Gyro mix γ:")
         for w in (self.gyro_lbl, self.gyro_mix, self.b_gyro_mix):
             gyro_row.addWidget(w)
             w.hide()
         gyro_row.addStretch(1)
         right.addLayout(gyro_row)
+
+        # Real Rig (SwingUp_LQR_Final_log.ino) single-key controls — shown only in rig_csv mode
+        self.rig_box = QtWidgets.QGroupBox("Real Rig Single-Key Commands (SwingUp_LQR_Final)")
+        rig_grid = QtWidgets.QGridLayout(self.rig_box)
+        rig_grid.setContentsMargins(6, 4, 6, 4)
+        rig_grid.setSpacing(4)
+        self.rig_btns: dict[str, QtWidgets.QPushButton] = {}
+        rig_layout_spec = [
+            (0, 0, "p", "Status (p)"),
+            (0, 1, "t", "Telemetry (t)"),
+            (0, 2, "z", "Set x = 0 (z)"),
+            (0, 3, "-", "vAmp −"),
+            (0, 4, "+", "vAmp +"),
+            (1, 0, "j", "E_ratio − (j)"),
+            (1, 1, "u", "E_ratio + (u)"),
+            (1, 2, "[", "Trim − ([)"),
+            (1, 3, "]", "Trim + (])"),
+        ]
+        for row, col, ch, label in rig_layout_spec:
+            btn = QtWidgets.QPushButton(label)
+            btn.setToolTip(f"Send single-key '{ch}': {RIG_COMMANDS[ch]}")
+            btn.clicked.connect(lambda _c=False, c=ch: self.send_rig_cmd(c))
+            rig_grid.addWidget(btn, row, col)
+            self.rig_btns[ch] = btn
+        self.rig_warn_lbl = QtWidgets.QLabel(
+            "⚠ No heartbeat watchdog (hb) in this firmware: motor will NOT auto-stop if app closes or USB unplugs."
+        )
+        self.rig_warn_lbl.setWordWrap(True)
+        self.rig_warn_lbl.setStyleSheet("color:#9a7d0a;font-size:11px;")
+        rig_grid.addWidget(self.rig_warn_lbl, 2, 0, 1, 5)
+        self.rig_box.hide()
+        right.addWidget(self.rig_box)
 
         self.log = QtWidgets.QPlainTextEdit()
         self.log.setReadOnly(True)
@@ -213,7 +233,7 @@ class LiveTab(QtWidgets.QWidget):
         self._step_deadline = 0.0       # bu andan sonra step olayı gelmediyse 200 Hz'e dönülür
         self.b_home.clicked.connect(lambda: self.send_mode_cmd("home"))
         self.b_gyro_mix.clicked.connect(self._send_gyro_mix)
-        self.b_calib.clicked.connect(lambda: state.send("calib"))
+        self.b_calib.clicked.connect(self.send_calib)
         self.b_push.clicked.connect(lambda: push_with_confirm(self, state))
         self.b_start.clicked.connect(lambda: self.send_mode_cmd("start"))
         self.b_stop.clicked.connect(lambda: self.send_mode_cmd("stop"))
@@ -245,18 +265,56 @@ class LiveTab(QtWidgets.QWidget):
             self._step_fast = False
             self.state.send("set_param", telemetry_hz=DEFAULT_TELEMETRY_HZ)
 
+    def _confirm_rig_calib_cmd(self, label: str) -> bool:
+        """Gerçek Rig hareketli moddayken (BALANCE/SWING_UP) sıfırlama/homing komutlarına onay ister."""
+        if not self.state.is_rig_csv:
+            return True
+        reader = self.state.reader
+        last = reader.last if reader is not None else None
+        if last is None or last.mode not in ("BALANCE", "SWING_UP"):
+            return True
+        ans = QtWidgets.QMessageBox.warning(
+            self,
+            "Calibration during active motion",
+            f"The physical rig appears to be in {last.mode} mode.\n\n"
+            f"Sending '{label}' during active balance/swing-up can cause an abrupt state jump and "
+            "violent cart motion. Press STOP (x) first.\n\n"
+            "Send anyway?",
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+            QtWidgets.QMessageBox.No,
+        )
+        return ans == QtWidgets.QMessageBox.Yes
+
+    def send_calib(self):
+        if not self._confirm_rig_calib_cmd("Zero Angle (c)"):
+            return
+        self.state.send("calib")
+
     def send_mode_cmd(self, cmd: str):
+        if cmd == "home" and not self._confirm_rig_calib_cmd("CALIBRATE / Homing (h)"):
+            return
         if cmd == "stop":
             self._end_step_rate()
+        fields = {"swingup": self.swing_cb.isChecked()} if (cmd == "start" and self.state.is_rig_csv) else {}
         # start reddedilebilir: kabul edilirse mod zaten IDLE'dan çıkar, "Durduruldu" burada silinmez
-        if self.state.send(cmd) and cmd != "start":
+        ok = self.state.send(cmd, **fields)
+        if ok and cmd != "start":
             self._stopped = cmd == "stop"
+        if ok and cmd == "start" and self.state.is_rig_csv:
+            ch = "s" if self.swing_cb.isChecked() else "b"
+            self.append_log(f"→ rig '{ch}' ({RIG_COMMANDS[ch]})")
+
+    def send_rig_cmd(self, ch: str):
+        if ch in ("h", "c", "z") and not self._confirm_rig_calib_cmd(f"Single-key '{ch}' ({RIG_COMMANDS.get(ch, ch)})"):
+            return
+        if self.state.send("rig_cmd", ch=ch):
+            self.append_log(f"→ rig '{ch}' ({RIG_COMMANDS.get(ch, ch)})")
 
     def measure_friction(self):
         if self.state.real_device:
             ans = QtWidgets.QMessageBox.question(
-                self, "Sürtünme ölçümü", "Araba önce sağa, sonra sola yaklaşık 8 cm'er gidecek. Ray boş olmalı, "
-                "sarkaç aşağıda hareketsiz durmalı; elinizi acil stop'ta tutun.\n\nBaşlatılsın mı?")
+                self, "Friction measurement", "The cart will move ~8 cm right then left. Ensure the rail is clear, "
+                "pendulum hangs still at bottom, and keep a hand on Emergency Stop.\n\nStart?")
             if ans != QtWidgets.QMessageBox.Yes:
                 return
         self.state.send("friction")
@@ -265,19 +323,19 @@ class LiveTab(QtWidgets.QWidget):
         """Açık çevrim gerilim basamağı (sistem tanılama). Sonuç kayıttan çözümlenir; kayıt yoksa uyarılır."""
         V, dur = self.step_V.value(), self.step_dur.value() / 1000
         if self._step_fast:                     # test sürüyor: ikinci basış reddedilir, ret 200 Hz'e döndürmesin
-            self.append_log("Basamak testi zaten sürüyor (takıldıysa DURDUR).")
+            self.append_log("Step test is already running (press STOP if stuck).")
             return
         if self.state.recorder is None:
             ans = QtWidgets.QMessageBox.question(
-                self, "Basamak testi", "Kayıt açık değil: testin verisi tanılama için saklanmayacak.\n\n"
-                "Yine de başlatılsın mı? (Hayır: önce ● Kaydı Başlat)")
+                self, "Step test", "Recording is not active: step test data will not be saved for identification.\n\n"
+                "Start anyway? (No: click ● Start Recording first)")
             if ans != QtWidgets.QMessageBox.Yes:
                 return
         if self.state.real_device:
             ans = QtWidgets.QMessageBox.question(
-                self, "Basamak testi", f"Motora açık çevrim {V:.1f} V uygulanacak: araba önce sağa, sonra sola "
-                f"en çok {ST.ST_TRAVEL * 100:.0f} cm gidecek. Ray boş olmalı, sarkaç aşağıda hareketsiz durmalı; "
-                "elinizi acil stop'ta tutun.\n\nBaşlatılsın mı?")
+                self, "Step test", f"Open-loop {V:.1f} V will be applied to the motor: cart will move right then left "
+                f"up to {ST.ST_TRAVEL * 100:.0f} cm. Ensure the rail is clear, pendulum hangs still, and keep a hand "
+                "on Emergency Stop.\n\nStart?")
             if ans != QtWidgets.QMessageBox.Yes:
                 return
         # gerilim geçişleri kayıtta tam görünsün: test süresince 500 Hz telemetri. Test bitince, reddedilince,
@@ -294,28 +352,28 @@ class LiveTab(QtWidgets.QWidget):
         """Ölçüm sonucu: göster; onaylanırsa T_f'yi parametrelere yaz ve telafiyi cihaza gönder."""
         st = self.state
         if not data.get("ok"):
-            self.append_log(f"✗ sürtünme ölçümü: {data.get('reason', '?')}")
+            self.append_log(f"✗ friction measurement: {data.get('reason', '?')}")
             return
         m, p = st.p.motor, st.p
         v_c = float(data["v_c"])
         F_c = max(0.0, v_c) * m.alpha
         T_f = F_c * m.r_pulley / m.gear
         k_model = (m.beta + p.b_cart) / m.alpha
-        text = (f"Sürtünmeyi yenen gerilim: V_c = {v_c:.3f} V  (+x {data['v_pos']:.3f} V, −x {data['v_neg']:.3f} V)\n"
-                f"Modeldeki motor sabitleriyle: F_c ≈ {F_c:.2f} N arabada, T_f ≈ {T_f:.5f} N·m\n"
-                f"Eğim (β+b)/α: ölçülen {data['slope']:.2f}, model {k_model:.2f} V·s/m "
-                "(fark büyükse motor sabitleri gözden geçirilmeli)")
-        self.append_log("● sürtünme ölçümü: " + text.replace("\n", " | "))
+        text = (f"Breakaway friction voltage: V_c = {v_c:.3f} V  (+x {data['v_pos']:.3f} V, −x {data['v_neg']:.3f} V)\n"
+                f"With current motor constants: F_c ≈ {F_c:.2f} N on cart, T_f ≈ {T_f:.5f} N·m\n"
+                f"Slope (β+b)/α: measured {data['slope']:.2f}, model {k_model:.2f} V·s/m "
+                "(check motor constants if discrepancy is large)")
+        self.append_log("● friction measurement: " + text.replace("\n", " | "))
         ans = QtWidgets.QMessageBox.question(
-            self, "Sürtünme ölçümü", text + "\n\nT_f parametrelere yazılsın ve telafi cihaza gönderilsin mi?")
+            self, "Friction measurement", text + "\n\nApply T_f to model parameters and send compensation to device?")
         if ans != QtWidgets.QMessageBox.Yes:
             return
         st.p = copy.deepcopy(st.p)
         st.p.motor.T_f = T_f
         st.params_replaced.emit()
         st.send("set_param", fc_volt=min(6.0, max(0.0, v_c)))
-        st.log.emit(f"T_f = {T_f:.5f} N·m yazıldı ve telafi gönderildi. Kalıcı olması için Tasarım sekmesinde "
-                    "Parametre Kaydet; firmware'e gömmek için gains.h Dışa Aktar.")
+        st.log.emit(f"Applied T_f = {T_f:.5f} N·m and sent compensation. Use Save Parameters in the Design tab "
+                    "to persist, or Export gains.h to embed in firmware.")
 
     def toggle_pause(self, on: bool):
         if not self.state.send("pause", on=int(on)):
@@ -330,7 +388,11 @@ class LiveTab(QtWidgets.QWidget):
     def set_swingup(self, on: bool):
         self.state.swingup_enabled = on          # bağlı değilken de saklanır, bağlanınca gönderilir
         if self.state.connected:
-            self.state.send("set_param", swingup=int(on))
+            if self.state.is_rig_csv:
+                ch = "s" if on else "b"
+                self.append_log(f"Real Rig: START will send '{ch}' ({RIG_COMMANDS[ch]}).")
+            else:
+                self.state.send("set_param", swingup=int(on))
 
     def send_xref(self):
         self.state.x_ref = self.state.clamp_xref(self.xref.value())
@@ -339,41 +401,40 @@ class LiveTab(QtWidgets.QWidget):
 
     def estop(self):
         if self.state.send("estop"):
-            self.append_log("!!! ACİL STOP gönderildi")
+            self.append_log("!!! EMERGENCY STOP sent")
 
     def toggle_record(self, on: bool):
         st = self.state
         if on:
             if st.reader is None:
                 self.b_rec.setChecked(False)
-                st.log.emit("Kayıt için önce bağlanın.")
+                st.log.emit("Connect to a device before recording.")
                 return
             if not st.device_info_seen:        # θ kuralı bilinmeden başlığa yanlış işaret yazılmasın (#50)
                 self.b_rec.setChecked(False)
                 st.send("ping")
-                st.log.emit("Kayıt başlatılmadı: cihaz bilgisi (ping yanıtı) henüz gelmedi; birkaç saniye sonra "
-                            "tekrar deneyin.")
+                st.log.emit("Recording not started: device info (ping reply) not received yet; retry in a moment.")
                 return
             real = st.real_device              # kaynak dosya adında ve başlıkta: kayıtlar karışmasın
-            path = Recorder.default_path(st.base_dir / "kayitlar", prefix="gercek" if real else "sim")
-            source = f"gerçek kart ({st.reader.transport.name})" if real else "simülasyon (sanal ESP32)"
+            path = Recorder.default_path(st.base_dir / "kayitlar", prefix="real" if real else "sim")
+            source = f"real device ({st.reader.transport.name})" if real else "simulation (Virtual ESP32)"
             try:
                 st.recorder = Recorder(path, meta={"kaynak": source, **st.get_metadata()})
             except OSError as e:                # klasör oluşturulamadı / yazma izni yok
                 self.b_rec.setChecked(False)
-                st.log.emit(f"✗ Kayıt başlatılamadı: {e}")
+                st.log.emit(f"✗ Could not start recording: {e}")
                 return
             st.reader.sinks.append(st.recorder)
-            self.b_rec.setText("■ Kaydı Durdur")
-            st.log.emit(f"Kayıt başladı: {path}")
+            self.b_rec.setText("■ Stop Recording")
+            st.log.emit(f"Recording started: {path}")
         else:
             if st.recorder is not None:
                 if st.reader is not None and st.recorder in st.reader.sinks:
                     st.reader.sinks.remove(st.recorder)
                 st.recorder.close()
-                st.log.emit(f"Kayıt kaydedildi: {st.recorder.path} ({st.recorder.rows} satır)")
+                st.log.emit(f"Recording saved: {st.recorder.path} ({st.recorder.rows} rows)")
                 st.recorder = None
-            self.b_rec.setText("● Kaydı Başlat")
+            self.b_rec.setText("● Start Recording")
 
     def append_log(self, text: str):
         self.log.appendPlainText(text)
@@ -387,25 +448,35 @@ class LiveTab(QtWidgets.QWidget):
             elif msg.cmd not in ("set_param",):
                 self.append_log(f"✓ {msg.cmd} {msg.msg}".rstrip())
         elif isinstance(msg, P.Event):
+            if msg.name == "rig_msg":
+                self.append_log(f"← rig: {msg.data.get('msg', '')}")
+                return
+            if msg.name == "protocol_mismatch":
+                self.append_log(
+                    "!!! PROTOCOL MISMATCH: Real Rig (CSV/#) data detected on port — "
+                    "JSON transmission blocked to prevent unintended single-key commands. "
+                    "Disconnect and switch Protocol to 'Real Rig (SwingUp_LQR_Final)'."
+                )
+                return
             if msg.name == "friction":
                 self.on_friction(msg.data)
                 return
             if msg.name in ("step", "fault", "boot"):   # basamak testi bitti/kesildi: telemetri varsayılan hızına
                 self._end_step_rate()
             if msg.name == "recorder_error":
-                self.append_log(f"!!! Kayıt durduruldu: {msg.data.get('msg')}")
+                self.append_log(f"!!! Recording stopped: {msg.data.get('msg')}")
                 self.b_rec.setChecked(False)
                 return
             extra = " ".join(f"{k}={v}" for k, v in msg.data.items())
             note = P.EVENT_TEXT.get(msg.name, "")
             if msg.name == "fault":
                 note = P.FAULT_REASON_TEXT.get(str(msg.data.get("reason")), "")
-            self.append_log(f"● olay: {msg.name} {extra}".rstrip() + (f" — {note}" if note else ""))
+            self.append_log(f"● event: {msg.name} {extra}".rstrip() + (f" — {note}" if note else ""))
 
     # ------------------------------------------------------------ güncelleme (60 FPS)
     def refresh(self, reader):
         if self._step_fast and time.monotonic() > self._step_deadline:
-            self.append_log("Basamak testi sonucu gelmedi: telemetri 200 Hz'e döndürüldü.")
+            self.append_log("Step test result timed out: telemetry restored to 200 Hz.")
             self._end_step_rate()
         self.refresh_summary(reader)
         if reader is None:
@@ -431,33 +502,31 @@ class LiveTab(QtWidgets.QWidget):
         t = t[keep]
         th = data[keep, C["th"]]
         dth = data[keep, C["dth"]]
-        self.c_th.setData(t, np.degrees(th))
-        self.c_x.setData(t, data[keep, C["x"]])
-        self.c_u.setData(t, data[keep, C["u"]])
-
-        p = self.state.p
-        E = 0.5 * p.J * (dth ** 2) + p.m * p.g * p.l * (np.cos(th) - 1.0)
-        self.c_e.setData(t, E)
-
-        self.c_m.setData(t, data[keep, C["mode"]])
         gy = data[keep, C["gy"]] if data.shape[1] > C["gy"] else np.full(int(keep.sum()), np.nan)
         has_gy = bool(np.isfinite(gy).any())
-        if has_gy != self.p_w.isVisible():
-            self.p_w.setVisible(has_gy)
+        if has_gy == self.gyro_mix.isHidden():
             for w in (self.gyro_lbl, self.gyro_mix, self.b_gyro_mix):
                 w.setVisible(has_gy)
-        if has_gy:
-            tt = data[keep, C["t"]]
-            d_th = np.diff(np.unwrap(th)) / np.maximum(np.diff(tt), 1e-6)   # PC'de AS5600 açısının türevi
-            self.c_w_diff.setData(t[1:], d_th)
-            self.c_w_gyro.setData(t, gy)
-            self.c_w_used.setData(t, dth)
-        self.p_th.setXRange(-self.window.value(), 0, padding=0)
+        frame = PlotFrame(
+            t=t,
+            x=data[keep, C["x"]],
+            dx=data[keep, C["dx"]],
+            th=th,
+            dth=dth,
+            u=data[keep, C["u"]],
+            mode=data[keep, C["mode"]],
+            params=self.state.p,
+            gy=gy,
+            t_raw=data[keep, C["t"]],
+            is_live=True,
+        )
+        self.plot_stack.update(frame)
+        self.plot_stack.set_x_range(-self.window.value(), 0)
 
     # ------------------------------------------------------------ yardımcılar
     def _show_mode(self, mode: str):
         if mode == "IDLE" and self._stopped:     # yalnız arayüzde; cihazda ayrı bir mod yok
-            text, color = "DURDURULDU", STOPPED_COLOR
+            text, color = "STOPPED", STOPPED_COLOR
         else:
             text, color = MODE_TR.get(mode, mode), MODE_COLORS.get(mode, "#bdc3c7")
         if self.b_pause.isChecked():
@@ -469,7 +538,7 @@ class LiveTab(QtWidgets.QWidget):
         self.b_pause.blockSignals(True)          # komut göndermeden yalnız butonu güncelle
         self.b_pause.setChecked(on)
         self.b_pause.blockSignals(False)
-        self.b_pause.setText("Devam Et" if on else "Duraklat")
+        self.b_pause.setText("Resume" if on else "Pause")
 
     def _set_mode_style(self, color: str):
         self.mode_lbl.setStyleSheet(
@@ -479,7 +548,7 @@ class LiveTab(QtWidgets.QWidget):
         p = self.state.p
         lim = max(0.0, p.rail_half - 0.1)
         self.xref.setRange(-lim, lim)
-        self.view.set_geometry(p.rail_half, p.l)
+        self.view.set_geometry(p.rail_half, p.visual_length, com_length=p.l)
         for ln, v in zip(self.rail_lines, (-p.rail_half, p.rail_half)):
             ln.setValue(v)
         for ln, v in zip(self.catch_lines, (-self.state.catch_deg, self.state.catch_deg)):
@@ -491,9 +560,14 @@ class LiveTab(QtWidgets.QWidget):
                         at=self.kick_at.currentData())
 
     def _on_conn(self, connected: bool):
-        for b in (self.b_home, self.b_calib, self.b_push, self.b_start, self.b_stop, self.b_estop, self.b_xref,
-                  self.b_rec, self.b_friction, self.b_step):
+        rig = connected and self.state.is_rig_csv
+        for b in (self.b_home, self.b_calib, self.b_start, self.b_stop, self.b_estop, self.b_rec):
             b.setEnabled(connected)
+        for b in (self.b_push, self.b_xref, self.b_friction, self.b_step):
+            b.setEnabled(connected and not rig)
+        self.rig_box.setVisible(rig)
+        for b in self.rig_btns.values():
+            b.setEnabled(rig)
         reader = self.state.reader
         sim = connected and isinstance(getattr(reader, "transport", None), SimTransport)
         for w in (self.b_kick, self.kick_F, self.kick_dur, self.kick_at, self.b_pause, self.b_reset, self.th0):
@@ -502,19 +576,19 @@ class LiveTab(QtWidgets.QWidget):
         if not connected and self._step_fast:
             self._step_rate_dirty = True         # test sırasında koptu: cihaz resetlenmezse 500 Hz'de kalır
         self._step_fast = False
-        if connected and self._step_rate_dirty:
+        if connected and self._step_rate_dirty and not rig:
             self._step_rate_dirty = False
             self.state.send("set_param", telemetry_hz=DEFAULT_TELEMETRY_HZ)
         self._set_paused(False)                  # yeni bağlantıda sanal cihaz duraklatılmamış başlar
         if not connected:
             if self.b_rec.isChecked():
                 self.b_rec.setChecked(False)
-            self.mode_lbl.setText("BAĞLI DEĞİL")
+            self.mode_lbl.setText("DISCONNECTED")
             self._set_mode_style("#bdc3c7")
             self.refresh_summary(self._trial_reader, force=True)
         else:
             self._trial_reader = reader
-            self.summary_lbl.setText("Deneme bekleniyor (BAŞLAT ile başlar)")
+            self.summary_lbl.setText("Waiting for trial (starts on START)")
 
     def refresh_summary(self, reader, force=False):
         """Thread-güvenli O(1) anlık görüntüyü yazar; veri toplama çizime hiç bağlı değildir."""
@@ -528,6 +602,6 @@ class LiveTab(QtWidgets.QWidget):
         if summary is None:
             return
         p = self.state.p
-        title = "Canlı Deneme Sürüyor:" if active else "Son Deneme Özeti:"
+        title = "Live Trial Running:" if active else "Last Trial Summary:"
         lines = summary.format_lines(rail_half=p.rail_half, u_max=reader.trials.u_max)
         self.summary_lbl.setText(title + "\n" + "\n".join(lines))

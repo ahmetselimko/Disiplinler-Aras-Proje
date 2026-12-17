@@ -14,7 +14,7 @@ import numpy as np
 
 from .control.supervisor import CATCH_DEG, CATCH_DTH, CATCH_DX, CATCH_X, LQI_ULIM, RELEASE_DEG
 from .control.swingup import EnergySwingUp
-from .filters import design_kalman
+from .filters import ENC_CPR_MOTOR, design_kalman
 
 
 PLACEHOLDER_COMMENT = "// UYARI: YER TUTUCU parametrelerle üretildi — gerçek ölçüler girilip yeniden üretilmeli."
@@ -38,15 +38,33 @@ def gains_header(p, K, Ts: float, Q=None, R=None, swingup=None, catch_deg: float
     if abs(period_ms - round(period_ms)) > 1e-9 or not 1 <= round(period_ms) <= 20:
         # firmware vTaskDelayUntil ile 1 ms'lik FreeRTOS tikinde çalışır; protokol.md §7: 1–20 ms
         raise ValueError(f"Ts tam sayı milisaniye ve 1–20 ms olmalı, verilen {period_ms:g} ms")
+    enc_meas = getattr(p, "encoder_m_per_tick", None)
+    if enc_meas is not None and p.input_mode == "voltage":
+        fw_res = 2.0 * math.pi * p.motor.r_pulley / (ENC_CPR_MOTOR * p.motor.gear)
+        if abs(enc_meas - fw_res) / fw_res > 0.05:
+            raise ValueError(
+                f"Cannot export gains.h: measured encoder_m_per_tick = {enc_meas * 1e6:.2f} µm/tick, "
+                f"but reference JSON firmware (esp32_pendulum.ino) computes 2π·r/(44·N) = {fw_res * 1e6:.2f} µm/tick "
+                f"with fixed ENC_CPR_MOTOR={ENC_CPR_MOTOR:g} ({enc_meas / fw_res:.2f}× mismatch). "
+                "This would mis-scale cart position and rail limits. The physical rig uses SwingUp_LQR_Final; "
+                "for reference JSON firmware, align ENC_CPR_MOTOR / pulley first."
+            )
     if swingup is None:   # firmware SU_* değerlerini gains.h'den bekler (varsayılanı yok): eksik kalmasın
         swingup = EnergySwingUp()
     Ad, Bd, L, _ = design_kalman(p, Ts)
+    extra_note = ""
+    if getattr(p, "c_coulomb", 0.0) > 0:
+        extra_note += f" c_coulomb={p.c_coulomb}"
+    if getattr(p, "L_rod", None) is not None:
+        extra_note += f" L_rod={p.L_rod}"
+    if enc_meas is not None:
+        extra_note += f" encoder_m_per_tick={enc_meas}"
     lines = [
         "// Otomatik üretildi: pendulum_lab.export  —  elle düzenlemeyin, arayüzden yeniden üretin",
         f"// {time.strftime('%Y-%m-%d %H:%M:%S')}",
         f"// Q = {np.ravel(Q).astype(float).tolist() if Q is not None else '-'}   R = {np.ravel(R).tolist() if R is not None else '-'}",
         f"// Parametreler: M={p.M} m={p.m} l={p.l} I={p.I} b={p.b} c={p.c} giriş={p.input_mode}"
-        f" T_f={p.motor.T_f} B_m={p.motor.B_m}",
+        f" T_f={p.motor.T_f} B_m={p.motor.B_m}{extra_note}",
         "#pragma once",
         *([PLACEHOLDER_COMMENT, PLACEHOLDER_WARNING] if p.placeholder else []),
         "",

@@ -52,18 +52,18 @@ def install_excepthook(app, log=None, log_path=None) -> None:
             to_file(text)
             if showing[0]:
                 suppressed[0] += 1
-                note(f"!!! Hata: {exc_type.__name__}: {exc}" + (f"  (ayrıntı: {log_path})" if log_path else ""))
+                note(f"!!! Error: {exc_type.__name__}: {exc}" + (f"  (details: {log_path})" if log_path else ""))
                 return
         finally:
             in_hook[0] = False
         showing[0] = True
         suppressed[0] = 0
-        note(f"!!! Hata: {exc_type.__name__}: {exc}")
+        note(f"!!! Error: {exc_type.__name__}: {exc}")
         try:
-            where = f" Tüm hatalar ayrıntısıyla {log_path} dosyasına yazılır." if log_path else ""
-            box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Critical, "Beklenmeyen hata",
-                                        f"{exc_type.__name__}: {exc}\n\nUygulama açık kaldı; işlem yapılmadı. "
-                                        f"Pencere açıkken gelen başka hatalar log alanına düşer.{where}")
+            where = f" Full tracebacks are saved to {log_path}." if log_path else ""
+            box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Critical, "Unexpected error",
+                                        f"{exc_type.__name__}: {exc}\n\nThe application remained open; the action was aborted. "
+                                        f"Additional errors while this dialog is open are written to the log.{where}")
             box.setDetailedText(text)
             box.exec_()
         except Exception:                      # pencere de açılamazsa stderr/dosya/log'a yazılmış olur
@@ -71,8 +71,8 @@ def install_excepthook(app, log=None, log_path=None) -> None:
         finally:
             showing[0] = False
             if suppressed[0]:
-                note(f"!!! Hata penceresi açıkken {suppressed[0]} hata daha oldu"
-                     + (f"; ayrıntı: {log_path}" if log_path else ""))
+                note(f"!!! {suppressed[0]} additional error(s) occurred while the error dialog was open"
+                     + (f"; details: {log_path}" if log_path else ""))
     sys.excepthook = hook
 
 
@@ -82,16 +82,17 @@ MODE_COLORS = {
     "STEP": "#d35400",
 }
 MODE_TR = {
-    "IDLE": "BEKLEMEDE", "HOMING": "KALİBRASYON", "WAIT": "ELLE KALDIRIN",
-    "SWING_UP": "SWING-UP", "BALANCE": "DENGE (LQR)", "FAULT": "HATA / STOP",
-    "FRICTION": "SÜRTÜNME ÖLÇÜMÜ", "STEP": "BASAMAK TESTİ",
+    "IDLE": "IDLE", "HOMING": "HOMING", "WAIT": "LIFT BY HAND",
+    "SWING_UP": "SWING-UP", "BALANCE": "BALANCE (LQR)", "FAULT": "FAULT / STOP",
+    "FRICTION": "FRICTION TEST", "STEP": "STEP TEST",
 }
 
 
 class PendulumView(pg.PlotWidget):
     """Araba-sarkaç çizimi. θ = 0 dik, θ > 0 sarkaç SOLA yatık (mekatronik raporu 8.1.3, #50)."""
 
-    def __init__(self, rail_half: float = 0.4, length: float = 0.3, parent=None):
+    def __init__(self, rail_half: float = 0.4, length: float = 0.3, parent=None,
+                 com_length: float | None = None):
         super().__init__(parent)
         self.setAspectLocked(True)
         self.hideButtons()
@@ -110,13 +111,18 @@ class PendulumView(pg.PlotWidget):
         self.rod = self.plot(pen=pg.mkPen("#2c3e50", width=4))
         self.bob = pg.ScatterPlotItem(size=18, brush=pg.mkBrush("#e67e22"), pen=pg.mkPen("#2c3e50"))
         self.addItem(self.bob)
+        self.com_dot = pg.ScatterPlotItem(size=9, brush=pg.mkBrush("#2980b9"), pen=pg.mkPen("#ffffff", width=1))
+        self.addItem(self.com_dot)
         self.ref = pg.InfiniteLine(angle=90, pen=pg.mkPen("#27ae60", style=2))
         self.addItem(self.ref)
-        self.set_geometry(rail_half, length)
+        self.com_length: float | None = None
+        self.set_geometry(rail_half, length, com_length=com_length)
         self.set_state(0.0, math.pi)
 
-    def set_geometry(self, rail_half: float, length: float):
+    def set_geometry(self, rail_half: float, length: float, com_length: float | None = None):
+        self._raw_length = float(length)
         self.rail_half, self.length = rail_half, max(length, 0.1)
+        self.com_length = com_length
         self.cw, self.ch = 0.12, 0.06
         self.cart.setRect(-self.cw / 2, -self.ch / 2, self.cw, self.ch)
         self.rail.setData([-rail_half, rail_half], [0, 0])
@@ -130,6 +136,11 @@ class PendulumView(pg.PlotWidget):
         tx, ty = x - self.length * math.sin(th), self.length * math.cos(th)    # θ > 0 → uç arabanın solunda
         self.rod.setData([x, tx], [0, ty])
         self.bob.setData([tx], [ty])
+        if self.com_length is not None and abs(self.com_length - self._raw_length) > 1e-3:
+            cx, cy = x - self.com_length * math.sin(th), self.com_length * math.cos(th)
+            self.com_dot.setData([cx], [cy])
+        else:
+            self.com_dot.setData([], [])
         if x_ref is not None:
             self.ref.setValue(x_ref)
 
@@ -154,7 +165,7 @@ def mono_font() -> QtGui.QFont:
     return f
 
 
-MODE_SHORT = {"HOMING": "HOME", "SWING_UP": "SWING", "BALANCE": "LQR", "FRICTION": "SÜRT", "STEP": "BASAMAK"}
+MODE_SHORT = {"HOMING": "HOME", "SWING_UP": "SWING", "BALANCE": "LQR", "FRICTION": "FRIC", "STEP": "STEP"}
 
 
 def setup_mode_axis(plot):
@@ -164,17 +175,17 @@ def setup_mode_axis(plot):
     plot.setYRange(-0.5, max(MODE_CODES.values()) + 0.5, padding=0)
 
 
-PLACEHOLDER_WARNING = ("Parametreler hâlâ YER TUTUCU (config/params.json, \"placeholder\": true) ve gerçek "
-                       "karta bağlısınız.\n\nBu değerlerle hesaplanan K gerçek motoru sürer. Önce mekatronik "
-                       "ekibinin ölçtüğü değerleri girip \"Ölçülmüş gerçek değerler\" kutusunu işaretleyin.")
+PLACEHOLDER_WARNING = ("Parameters are still marked as PLACEHOLDER (config/params.json, \"placeholder\": true) "
+                       "and you are connected to a real board.\n\nThe LQR gain K computed from these values "
+                       "will drive the physical motor. Enter measured values and check \"Measured real values\" first.")
 
 
 def push_with_confirm(parent, state) -> bool:
     """K'yı cihaza gönderir; yer tutucu parametrelerle gerçek karta göndermeden önce onay ister."""
     if not state.placeholder_on_real_device:
         return state.push_to_device()
-    ans = QtWidgets.QMessageBox.warning(parent, "Yer tutucu parametreler", PLACEHOLDER_WARNING +
-                                        "\n\nYine de gönderilsin mi?",
+    ans = QtWidgets.QMessageBox.warning(parent, "Placeholder parameters", PLACEHOLDER_WARNING +
+                                        "\n\nSend anyway?",
                                         QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
                                         QtWidgets.QMessageBox.No)
     return ans == QtWidgets.QMessageBox.Yes and state.push_to_device(force=True)

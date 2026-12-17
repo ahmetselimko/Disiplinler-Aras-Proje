@@ -1,0 +1,29 @@
+{
+  "_aciklama": "Gerçek fiziksel düzenekten ölçülmüş parametreler (Aralık 2026 — mekatronik ekibi interface_model.json ve cr_params.m). M = 1.25 kg (araba + kayış eşdeğer kütlesi; J_rotor = 0), m = 0.25 kg, l = 0.11 m, I = 0.00193 kg·m² (J_pivot = 0.004955 kg·m², T0 = 0.8515 s), çubuk boyu L_rod = 0.27 m. Motor (F = α·V − β·v): α = 0.657773 N/V, kEMF = 7.183329 V·s/m (β = 4.725 N·s/m, durma kuvveti 7.735 N, yüksüz hız 1.637 m/s, |V| ≤ 11.76 V). Sürtünme: araba Coulomb F_c = 0.563805 N (T_f·N/r), pivot Coulomb T_piv = 0.0034 N·m (10° serbest salınım ~3 s / 3.5 salınımda durur). Enkoder ölçeği: 218.531 µm/tik. Ray yarı boyu: ±0.60 m.",
+  "placeholder": false,
+  "M": 1.25,
+  "m": 0.25,
+  "l": 0.11,
+  "I": 0.00193,
+  "L_rod": 0.27,
+  "b": 0.0,
+  "c": 0.0,
+  "c_coulomb": 0.0034,
+  "g": 9.81,
+  "rail_half": 0.6,
+  "u_max": 11.76,
+  "input_mode": "voltage",
+  "encoder_m_per_tick": 0.000218531,
+  "motor": {
+    "R": 10.920679564040569,
+    "Kt": 0.0036101897671269,
+    "Ke": 0.0036101897671269,
+    "gear": 19.0,
+    "r_pulley": 0.009549,
+    "V_max": 11.76,
+    "J_rotor": 0.0,
+    "T_f": 0.0002833567594101,
+    "B_m": 0.0
+  },
+  "note": "Gerçek fiziksel düzenek (ölçülmüş, Aralık 2026 — interface_model.json / SwingUp_LQR_Final_log.ino)"
+}

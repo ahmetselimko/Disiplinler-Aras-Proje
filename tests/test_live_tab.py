@@ -31,12 +31,12 @@ def test_sim_only_buttons_disabled_without_simulator(tab):
 
 def test_idle_after_stop_shown_as_stopped(tab):
     tab._show_mode("IDLE")
-    assert tab.mode_lbl.text() == "BEKLEMEDE"
+    assert tab.mode_lbl.text() == "IDLE"
     tab._stopped = True
     tab._show_mode("IDLE")
-    assert tab.mode_lbl.text() == "DURDURULDU"
+    assert tab.mode_lbl.text() == "STOPPED"
     tab._show_mode("FAULT")                     # diğer modlar değişmez
-    assert tab.mode_lbl.text() == "HATA / STOP"
+    assert tab.mode_lbl.text() == "FAULT / STOP"
 
 
 def test_rejected_start_keeps_stopped_indicator(tab, monkeypatch):
@@ -44,18 +44,18 @@ def test_rejected_start_keeps_stopped_indicator(tab, monkeypatch):
     tab.send_mode_cmd("stop")
     tab.send_mode_cmd("start")                  # cihaz reddederse mod IDLE kalır
     tab._show_mode("IDLE")
-    assert tab.mode_lbl.text() == "DURDURULDU"
+    assert tab.mode_lbl.text() == "STOPPED"
     tab.send_mode_cmd("home")
     tab._show_mode("IDLE")
-    assert tab.mode_lbl.text() == "BEKLEMEDE"
+    assert tab.mode_lbl.text() == "IDLE"
 
 
 def test_pause_button_reverts_when_command_cannot_be_sent(tab):
     tab.b_pause.setChecked(True)                # bağlı değil → gönderilemez
-    assert not tab.b_pause.isChecked() and tab.b_pause.text() == "Duraklat"
+    assert not tab.b_pause.isChecked() and tab.b_pause.text() == "Pause"
 
 
 def test_paused_mode_label_marked(tab):
     tab._set_paused(True)
     tab._show_mode("BALANCE")
-    assert tab.mode_lbl.text() == "⏸ DENGE (LQR)" and tab.b_pause.text() == "Devam Et"
+    assert tab.mode_lbl.text() == "⏸ BALANCE (LQR)" and tab.b_pause.text() == "Resume"

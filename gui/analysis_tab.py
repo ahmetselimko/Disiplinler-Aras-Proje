@@ -19,7 +19,8 @@ from pendulum_lab.sim.matlab_compat import (MATLAB_DT, MATLAB_F_MAX, MATLAB_Q, M
                                             simulate_matlab_compatible)
 from pendulum_lab.sim.simulator import SensorModel, simulate_closed_loop
 
-from .widgets import PendulumView, mono_font, spin, setup_mode_axis
+from .plot_registry import PlotFrame, PlotStack, default_plot_specs
+from .widgets import PendulumView, mono_font, spin
 
 
 def pulse_disturbance(t_start: float, force: float, duration: float):
@@ -33,9 +34,9 @@ class AnalysisTab(QtWidgets.QTabWidget):
     def __init__(self, state, parent=None):
         super().__init__(parent)
         self.state = state
-        self.addTab(SimulationPage(state), "Lineer olmayan simülasyon")
-        self.addTab(StepPage(state), "Basamak yanıtı (step)")
-        self.addTab(RootLocusPage(state), "Kök eğrisi (rlocus)")
+        self.addTab(SimulationPage(state), "Nonlinear Simulation")
+        self.addTab(StepPage(state), "Step Response")
+        self.addTab(RootLocusPage(state), "Root Locus (rlocus)")
 
 
 
@@ -55,11 +56,11 @@ def dth_rmse_lines(r, gyro_mix) -> list[str]:
 
     def pair(est):
         return f"{rmse(est, allm):.3f}" + (f" | {rmse(est, kfm):.3f}" if kf else "")
-    head = "θ̇ RMSE [rad/s] (tüm koşu | Kalman bölgesinde):" if kf else "θ̇ RMSE [rad/s] (tüm koşu):"
-    cells = [f"AS5600 türevi {pair(r.dth_diff)}"]
+    head = "θ̇ RMSE [rad/s] (full run | Kalman region):" if kf else "θ̇ RMSE [rad/s] (full run):"
+    cells = [f"AS5600 diff {pair(r.dth_diff)}"]
     if r.gy is not None:
-        cells.append(f"karışım γ={gyro_mix:.2f} {pair(r.dth_mix)}")
-        cells.append(f"yalnız jiroskop {rmse(r.gy, allm):.3f}")
+        cells.append(f"mix γ={gyro_mix:.2f} {pair(r.dth_mix)}")
+        cells.append(f"gyro only {rmse(r.gy, allm):.3f}")
     if kf:
         cells.append(f"Kalman — | {rmse(r.dth_kf, kfm):.3f}")
     return [head, "  " + " · ".join(cells)]
@@ -76,82 +77,77 @@ class SimulationPage(QtWidgets.QWidget):
         form_w.setMaximumWidth(330)
         f = QtWidgets.QFormLayout(form_w)
         self.th0 = spin(180.0, -180, 180, 1, 1, "°")
-        self.th0.setToolTip("0 = dik, + = sola yatık, 180 = aşağıda asılı")
+        self.th0.setToolTip("0 = upright, + = leaning left, 180 = hanging down")
         self.x0 = spin(0.0, -0.3, 0.3, 3, 0.01, "m")
         self.dx0 = spin(0.0, -2.0, 2.0, 3, 0.05, "m/s")
-        self.dx0.setToolTip("Arabanın başlangıç hızı ẋ₀")
+        self.dx0.setToolTip("Initial cart velocity ẋ₀")
         self.dth0 = spin(0.0, -1000.0, 1000.0, 1, 10.0, "°/s")
-        self.dth0.setToolTip("Sarkacın başlangıç açısal hızı θ̇₀ (+ = sola doğru)")
+        self.dth0.setToolTip("Initial pendulum angular velocity θ̇₀ (+ = toward left)")
         self.T = spin(15.0, 0.5, 120, 1, 1, "s")
-        self.real_cb = QtWidgets.QCheckBox("Gerçekçi sensör (AS5600 12-bit, enkoder, türevle hız)")
+        self.real_cb = QtWidgets.QCheckBox("Realistic sensor (12-bit AS5600, encoder, filtered diff)")
         self.real_cb.setChecked(True)
-        self.kalman_cb = QtWidgets.QCheckBox("Kalman filtresi ile hız kestirimi")
+        self.kalman_cb = QtWidgets.QCheckBox("Kalman filter velocity estimator")
         self.kalman_cb.setChecked(True)
         # MPU6050 (#50 Aşama 5; mekatronik raporunun "sensör füzyonu karşılaştırma" amacı)
-        self.gyro_cb = QtWidgets.QCheckBox("Jiroskop (MPU6050)")
-        self.gyro_cb.setToolTip("Gerçekçi sensöre MPU6050 jiroskobu ekler: ~0.005 °/s/√Hz gürültü, sabit bias "
-                                "(kalibrasyonla çıkarılmış), ±2000 °/s doyum")
+        self.gyro_cb = QtWidgets.QCheckBox("Gyroscope (MPU6050)")
+        self.gyro_cb.setToolTip("Adds MPU6050 gyro to realistic sensor: ~0.005 °/s/√Hz noise, bias removed, ±2000 °/s limit")
         self.gyro_mix = spin(0.5, 0.0, 1.0, 2, 0.05)
-        self.gyro_mix.setToolTip("Karışım γ: θ̇ = γ·jiroskop + (1 − γ)·AS5600 türevi (Kalman bölgesi dışında)")
+        self.gyro_mix.setToolTip("Mix γ: θ̇ = γ·gyro + (1 − γ)·AS5600 diff (outside Kalman region)")
         self.noise = spin(0.05, 0, 5, 3, 0.01, "°")
         self.delay = QtWidgets.QSpinBox()
         self.delay.setRange(0, 20)
-        self.delay.setSuffix(" adım")
-        self.swing_cb = QtWidgets.QCheckBox("Swing-up açık")
+        self.delay.setSuffix(" steps")
+        self.swing_cb = QtWidgets.QCheckBox("Swing-up enabled")
         self.swing_cb.setChecked(True)
         self.dist_t = spin(0.0, 0, 120, 2, 0.5, "s")
         self.dist_F = spin(0.0, -20, 20, 2, 0.5, "N")
         self.dist_dur = spin(50.0, 1, 2000, 0, 10, "ms")
-        self.dist_dur.setToolTip("Dürtme kuvvetinin ne kadar süre uygulanacağı")
+        self.dist_dur.setToolTip("Duration of disturbance force pulse")
         self.dist_at = QtWidgets.QComboBox()
-        self.dist_at.addItem("sarkaca", "pole")
-        self.dist_at.addItem("arabaya", "cart")
-        self.dist_at.setToolTip("sarkaca: ağırlık merkezine yatay kuvvet\n"
-                                "arabaya: arabaya yatay kuvvet (Matlab'daki \"Apply push\" ile aynı; "
-                                "Matlab uyumlu denemede hep arabaya)")
+        self.dist_at.addItem("on pole", "pole")
+        self.dist_at.addItem("on cart", "cart")
+        self.dist_at.setToolTip("on pole: horizontal force at pendulum CoM\n"
+                                "on cart: horizontal force on cart (same as MATLAB 'Apply push'; "
+                                "always cart in MATLAB-compatible mode)")
         self.mismatch = spin(0.0, -50, 50, 0, 5, "%")
-        self.mismatch.setToolTip("Gerçek sistemin m ve l değerleri tasarım modelinden bu kadar farklı olsun")
-        self.matlab_cb = QtWidgets.QCheckBox("Matlab uyumlu (cart_pendulum_application.m)")
+        self.mismatch.setToolTip("Plant m and l perturbation relative to controller design model")
+        self.matlab_cb = QtWidgets.QCheckBox("MATLAB-compatible (cart_pendulum_application.m)")
         self.matlab_cb.setToolTip(
-            "Mekatronik ekibinin Matlab denemesiyle aynı: sürekli zamanlı LQR, kuvvet girişi (motor yok),\n"
-            f"ideal sensör, RK4 dt = {MATLAB_DT * 1000:g} ms; araba ±{MATLAB_RAIL_LIMIT:g} m'yi aşınca veya |θ| ≥ 90° "
-            "olunca deneme durur. Swing-up yoktur.")
-        self.matlab_ref_cb = QtWidgets.QCheckBox("Matlab'ın kendi ayarlarıyla (parametreler, Q, R)")
+            "Matches the mechatronics MATLAB script: continuous-time LQR, force input (no motor),\n"
+            f"ideal sensor, RK4 dt = {MATLAB_DT * 1000:g} ms; stops if |x| ≥ {MATLAB_RAIL_LIMIT:g} m or |θ| ≥ 90°. No swing-up.")
+        self.matlab_ref_cb = QtWidgets.QCheckBox("Use MATLAB reference settings (params, Q, R)")
         self.matlab_ref_cb.setChecked(True)
         self.matlab_ref_cb.setEnabled(False)
         p_ref = matlab_reference_params()
         self.matlab_ref_cb.setToolTip(
-            f"Açık: cart_pendulum_lqr.m'deki değerler (M={p_ref.M:g}, m={p_ref.m:g}, l={p_ref.l:g}, I={p_ref.I:g}, "
-            f"b={p_ref.b:g}; Q=diag(25, 4, 32.83, 1), R={MATLAB_R:g}, kuvvet sınırı ±{MATLAB_F_MAX:g} N). "
-            "Sonuç Matlab'ın sonucuyla karşılaştırılabilir.\n"
-            "Kapalı: projenin parametreleri ve Tasarım sekmesindeki Q, R; K kuvvet girişli model için yeniden "
-            "hesaplanır, kuvvet sınırı yoktur.\nBu durumda K Matlab'ınkiyle aynı değildir (θ işaret kuralı "
-            "aynıdır: sola +).")
-        self.run_btn = QtWidgets.QPushButton("▶ Simüle Et")
+            f"On: uses cart_pendulum_lqr.m values (M={p_ref.M:g}, m={p_ref.m:g}, l={p_ref.l:g}, I={p_ref.I:g}, "
+            f"b={p_ref.b:g}; Q=diag(25, 4, 32.83, 1), R={MATLAB_R:g}, force limit ±{MATLAB_F_MAX:g} N).\n"
+            "Off: uses project parameters and Design tab Q, R (force model, unconstrained).")
+        self.run_btn = QtWidgets.QPushButton("▶ Simulate")
         self.run_btn.setStyleSheet("QPushButton{font-weight:bold;padding:6px}")
         f.addRow(self.matlab_cb)
         f.addRow(self.matlab_ref_cb)
-        f.addRow("Başlangıç θ₀", self.th0)
-        f.addRow("Başlangıç x₀", self.x0)
-        f.addRow("Başlangıç hızı ẋ₀", self.dx0)
-        f.addRow("Başl. açısal hız θ̇₀", self.dth0)
-        f.addRow("Süre", self.T)
+        f.addRow("Initial θ₀", self.th0)
+        f.addRow("Initial x₀", self.x0)
+        f.addRow("Initial velocity ẋ₀", self.dx0)
+        f.addRow("Initial ang. vel θ̇₀", self.dth0)
+        f.addRow("Duration", self.T)
         f.addRow(self.real_cb)
         f.addRow(self.kalman_cb)
         gyro_row = QtWidgets.QHBoxLayout()
         gyro_row.addWidget(self.gyro_cb)
-        gyro_row.addWidget(QtWidgets.QLabel("karışım γ:"))
+        gyro_row.addWidget(QtWidgets.QLabel("mix γ:"))
         gyro_row.addWidget(self.gyro_mix)
         gyro_row.addStretch(1)
         f.addRow(gyro_row)
-        f.addRow("Açı gürültüsü (σ)", self.noise)
-        f.addRow("Giriş gecikmesi", self.delay)
+        f.addRow("Angle noise (σ)", self.noise)
+        f.addRow("Input delay", self.delay)
         f.addRow(self.swing_cb)
-        f.addRow("Dürtme anı", self.dist_t)
-        f.addRow("Dürtme kuvveti", self.dist_F)
-        f.addRow("Dürtme süresi", self.dist_dur)
-        f.addRow("Dürtme yeri", self.dist_at)
-        f.addRow("Model uyumsuzluğu", self.mismatch)
+        f.addRow("Push time", self.dist_t)
+        f.addRow("Push force", self.dist_F)
+        f.addRow("Push duration", self.dist_dur)
+        f.addRow("Push target", self.dist_at)
+        f.addRow("Model mismatch", self.mismatch)
         f.addRow(self.run_btn)
         self.info = QtWidgets.QLabel("")
         self.info.setWordWrap(True)
@@ -161,36 +157,36 @@ class SimulationPage(QtWidgets.QWidget):
 
         mid = QtWidgets.QVBoxLayout()
         root.addLayout(mid, 1)
-        self.glw = pg.GraphicsLayoutWidget()
-        self.p_th = self.glw.addPlot(row=0, col=0, title="θ [°]")
-        self.p_x = self.glw.addPlot(row=1, col=0, title="x [m]")
-        self.p_u = self.glw.addPlot(row=2, col=0, title="u")
-        self.p_e = self.glw.addPlot(row=3, col=0, title="Enerji E [J]  (0 = dik)")
-        self.p_m = self.glw.addPlot(row=4, col=0, title="mod  (3 = swing-up, 4 = LQR, 5 = hata)")
-        for pl in (self.p_th, self.p_x, self.p_u, self.p_e, self.p_m):
-            pl.showGrid(x=True, y=True, alpha=0.25)
-        for pl in (self.p_x, self.p_u, self.p_e, self.p_m):
-            pl.setXLink(self.p_th)
-        self.p_m.setLabel("bottom", "t [s]")
-        self.c_th = self.p_th.plot(pen=pg.mkPen("#2980b9", width=2))
-        self.c_x = self.p_x.plot(pen=pg.mkPen("#16a085", width=2))
-        self.c_u = self.p_u.plot(pen=pg.mkPen("#c0392b", width=1))
-        self.c_e = self.p_e.plot(pen=pg.mkPen("#e67e22", width=1.8))
-        self.c_m = self.p_m.plot(pen=pg.mkPen("#8e44ad", width=2), stepMode="left")
-        self.p_e.addItem(pg.InfiniteLine(angle=0, pen=pg.mkPen("#27ae60", style=QtCore.Qt.DashLine)))
-        setup_mode_axis(self.p_m)
-
-        self.cursor = [pg.InfiniteLine(angle=90, pen=pg.mkPen("#f39c12")) for _ in range(5)]
-        for pl, c in zip((self.p_th, self.p_x, self.p_u, self.p_e, self.p_m), self.cursor):
-            pl.addItem(c)
-        mid.addWidget(self.glw)
+        self.plot_stack = PlotStack(
+            default_plot_specs("analysis"),
+            x_label="t [s]",
+            live_mode=False,
+            with_cursor=True,
+            tab_name="analysis",
+        )
+        self.glw = self.plot_stack.glw
+        self.p_th = self.plot_stack.panel("theta").plot
+        self.p_x = self.plot_stack.panel("x").plot
+        self.p_v = self.plot_stack.panel("velocity").plot
+        self.p_u = self.plot_stack.panel("u").plot
+        self.p_e = self.plot_stack.panel("energy").plot
+        self.p_m = self.plot_stack.panel("mode").plot
+        self.p_w = self.plot_stack.panel("gyro").plot
+        self.c_th = self.plot_stack.panel("theta").curves["th"]
+        self.c_x = self.plot_stack.panel("x").curves["x"]
+        self.c_dth = self.plot_stack.panel("velocity").curves["dth"]
+        self.c_dx = self.plot_stack.panel("velocity").curves["dx"]
+        self.c_u = self.plot_stack.panel("u").curves["u"]
+        self.c_e = self.plot_stack.panel("energy").curves["e"]
+        self.c_m = self.plot_stack.panel("mode").curves["m"]
+        mid.addWidget(self.plot_stack)
 
         right = QtWidgets.QVBoxLayout()
         root.addLayout(right, 1)
-        self.view = PendulumView(state.p.rail_half, state.p.l)
+        self.view = PendulumView(state.p.rail_half, state.p.visual_length, com_length=state.p.l)
         right.addWidget(self.view, 1)
         pl = QtWidgets.QHBoxLayout()
-        self.play_btn = QtWidgets.QPushButton("▶ Oynat")
+        self.play_btn = QtWidgets.QPushButton("▶ Play")
         self.speed = QtWidgets.QComboBox()
         self.speed.addItems(["0.25x", "0.5x", "1x", "2x"])
         self.speed.setCurrentText("1x")
@@ -207,7 +203,9 @@ class SimulationPage(QtWidgets.QWidget):
         self.matlab_cb.toggled.connect(self._on_matlab_toggled)
         self.play_btn.clicked.connect(self.toggle_play)
         self.slider.valueChanged.connect(self._show_frame)
-        state.params_changed.connect(lambda: self.view.set_geometry(state.p.rail_half, state.p.l))
+        state.params_changed.connect(
+            lambda: self.view.set_geometry(state.p.rail_half, state.p.visual_length, com_length=state.p.l)
+        )
 
     def _on_matlab_toggled(self, on: bool):
         """Matlab denemesinde olmayan ayarları kapat; θ₀'ı Matlab'ın durma sınırının içine al.
@@ -230,15 +228,15 @@ class SimulationPage(QtWidgets.QWidget):
         st = self.state
         th0 = self.th0.value()
         if abs(th0) >= 90:
-            QtWidgets.QMessageBox.warning(self, "Simülasyon",
-                                          "Matlab uyumlu denemede |θ₀| < 90° olmalı (swing-up yok, deneme hemen durur).")
+            QtWidgets.QMessageBox.warning(self, "Simulation",
+                                          "In MATLAB-compatible mode |θ₀| must be < 90° (no swing-up).")
             return None, None, None, None
         if self.matlab_ref_cb.isChecked():
             design, Q, R, x_ref, f_max = matlab_reference_params(), MATLAB_Q, MATLAB_R, 0.0, MATLAB_F_MAX
-            source = "Matlab'ın ayarları (cart_pendulum_lqr.m)"
+            source = "MATLAB reference settings (cart_pendulum_lqr.m)"
         else:
             design, Q, R, x_ref, f_max = force_model(st.p), st.Q, st.R, st.x_ref, None
-            source = "proje parametreleri + Tasarım Q, R (Matlab'ın K'sı DEĞİL)"
+            source = "project parameters + Design tab Q, R (not MATLAB's K)"
         real = copy.deepcopy(design)
         real.m, real.l = real.m * mismatch, real.l * mismatch
         K, _, _ = design_lqr(design, Q, [[R]])
@@ -248,11 +246,11 @@ class SimulationPage(QtWidgets.QWidget):
         r = simulate_matlab_compatible(real, K, s0, self.T.value(), x_ref=x_ref, f_max=f_max,
                                        disturbance=dist)       # arabaya (Matlab'daki "Apply push")
         self._xref = x_ref                                     # simülasyon başarılıysa (eski sonuçla karışmasın)
-        reason = {"time": "süre doldu", "rail": f"|x| ≥ {MATLAB_RAIL_LIMIT:g} m", "angle": "|θ| ≥ 90°"}[r.stop_reason]
-        head = [f"Matlab uyumlu deneme — bitiş: {reason} (t = {r.t[-1]:.2f} s)",
-                f"Ayarlar: {source}",
-                "K (θ sola +, Matlab ile aynı işaret) = [" + ", ".join(f"{v:.2f}" for v in K) + "]",
-                "Giriş kuvvettir [N], " + (f"±{f_max:g} N ile sınırlı." if f_max else "sınır yoktur.")]
+        reason = {"time": "time elapsed", "rail": f"|x| ≥ {MATLAB_RAIL_LIMIT:g} m", "angle": "|θ| ≥ 90°"}[r.stop_reason]
+        head = [f"MATLAB-compatible run — stop: {reason} (t = {r.t[-1]:.2f} s)",
+                f"Settings: {source}",
+                "K (θ +left, same sign as MATLAB) = [" + ", ".join(f"{v:.2f}" for v in K) + "]",
+                "Input is force [N], " + (f"limited to ±{f_max:g} N." if f_max else "unconstrained.")]
         return r, head, real, f_max
 
     def run(self):
@@ -262,7 +260,7 @@ class SimulationPage(QtWidgets.QWidget):
             try:
                 r, head, real, f_max = self._run_matlab(k)
             except FloatingPointError as e:
-                QtWidgets.QMessageBox.warning(self, "Simülasyon", str(e))
+                QtWidgets.QMessageBox.warning(self, "Simulation", str(e))
                 return
             if r is not None:
                 self._show_result(r, real, head, u_max=f_max or 1e6, rail_half=MATLAB_RAIL_LIMIT)
@@ -288,7 +286,7 @@ class SimulationPage(QtWidgets.QWidget):
                                      disturbance_target=self.dist_at.currentData(),
                                      gyro_mix=self.gyro_mix.value() if use_gyro else 0.0)
         except FloatingPointError as e:
-            QtWidgets.QMessageBox.warning(self, "Simülasyon", str(e))
+            QtWidgets.QMessageBox.warning(self, "Simulation", str(e))
             return
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
@@ -296,16 +294,30 @@ class SimulationPage(QtWidgets.QWidget):
         self._show_result(r, real, dth_rmse_lines(r, self.gyro_mix.value() if use_gyro else None),
                           u_max=st.p.u_max, rail_half=st.p.rail_half)
 
+    @property
+    def cursor(self):
+        return self.plot_stack.cursors
+
     def _show_result(self, r, real, head_lines, u_max, rail_half):
         self.result = r
-        th_deg = np.degrees(np.arctan2(np.sin(r.th), np.cos(r.th)))
-        self.c_th.setData(r.t, th_deg)
-        self.c_x.setData(r.t, r.x)
-        self.c_u.setData(r.t, r.u)
-        E = 0.5 * real.J * (r.s[:, 3] ** 2) + real.m * real.g * real.l * (np.cos(r.th) - 1.0)
-        self.c_e.setData(r.t, E)
         codes = np.array([MODE_CODES.get(Mode(m), -1) if m else -1 for m in r.mode], dtype=float)
-        self.c_m.setData(r.t, codes)
+        frame = PlotFrame(
+            t=r.t,
+            x=r.x,
+            dx=r.s[:, 1],
+            th=r.th,
+            dth=r.s[:, 3],
+            u=r.u,
+            mode=codes,
+            params=real,
+            gy=getattr(r, "gy", None),
+            is_live=False,
+            extra={
+                "dth_diff": getattr(r, "dth_diff", None),
+                "dth_used": getattr(r, "dth_used", None),
+            },
+        )
+        self.plot_stack.update(frame)
         summary = compute_trial_summary(
             r.t, r.x, r.th, r.u, modes=r.mode,
             u_max=u_max, rail_half=rail_half
@@ -320,12 +332,12 @@ class SimulationPage(QtWidgets.QWidget):
             return
         if self.timer.isActive():
             self.timer.stop()
-            self.play_btn.setText("▶ Oynat")
+            self.play_btn.setText("▶ Play")
         else:
             if self.slider.value() >= self.slider.maximum():
                 self.slider.setValue(0)
             self.timer.start()
-            self.play_btn.setText("❚❚ Duraklat")
+            self.play_btn.setText("❚❚ Pause")
 
     def _advance(self):
         r = self.result
@@ -341,8 +353,7 @@ class SimulationPage(QtWidgets.QWidget):
         if r is None or i >= len(r.t):
             return
         self.view.set_state(r.s[i, 0], r.s[i, 2], getattr(self, "_xref", 0.0))
-        for c in self.cursor:
-            c.setValue(r.t[i])
+        self.plot_stack.set_cursor(float(r.t[i]))
 
 
 class StepPage(QtWidgets.QWidget):
@@ -353,13 +364,13 @@ class StepPage(QtWidgets.QWidget):
         top = QtWidgets.QHBoxLayout()
         self.amp = spin(0.1, -0.3, 0.3, 3, 0.01, "m")
         self.T = spin(6.0, 0.5, 60, 1, 0.5, "s")
-        self.btn = QtWidgets.QPushButton("Hesapla")
-        for w in (QtWidgets.QLabel("Araba konum referansı basamağı:"), self.amp, QtWidgets.QLabel("Süre:"),
+        self.btn = QtWidgets.QPushButton("Compute")
+        for w in (QtWidgets.QLabel("Cart position reference step:"), self.amp, QtWidgets.QLabel("Duration:"),
                   self.T, self.btn):
             top.addWidget(w)
         top.addStretch(1)
         lay.addLayout(top)
-        self.plot_x = pg.PlotWidget(title="x(t) — kapalı çevrim (doğrusallaştırılmış model, ESP32 gibi Ts'de ayrık LQR)")
+        self.plot_x = pg.PlotWidget(title="x(t) — closed-loop (linearized, discrete LQR at Ts)")
         self.plot_th = pg.PlotWidget(title="θ(t) [°]")
         for pw in (self.plot_x, self.plot_th):
             pw.showGrid(x=True, y=True, alpha=0.3)
@@ -385,9 +396,9 @@ class StepPage(QtWidgets.QWidget):
         i = step_info(t, y[:, 0])
         if "overshoot_pct" in i:
             self.info.setText(
-                f"aşım = %{i['overshoot_pct']:.1f}   ters yön sapması = %{i['undershoot_pct']:.1f} "
-                f"(araba önce geri gider: minimum faz dışı)   yükselme = {i['rise_time']:.2f} s   "
-                f"%2 oturma = {i['settling_time']:.2f} s   max|θ| = {np.degrees(np.abs(y[:, 1]).max()):.2f}°")
+                f"overshoot = {i['overshoot_pct']:.1f}%   undershoot = {i['undershoot_pct']:.1f}% "
+                f"(cart moves opposite first: non-minimum phase)   rise = {i['rise_time']:.2f} s   "
+                f"2% settling = {i['settling_time']:.2f} s   max|θ| = {np.degrees(np.abs(y[:, 1]).max()):.2f}°")
 
 
 class RootLocusPage(QtWidgets.QWidget):
@@ -396,12 +407,12 @@ class RootLocusPage(QtWidgets.QWidget):
         self.state = state
         lay = QtWidgets.QVBoxLayout(self)
         top = QtWidgets.QHBoxLayout()
-        self.neg_cb = QtWidgets.QCheckBox("Negatif kazanç (k < 0)")
+        self.neg_cb = QtWidgets.QCheckBox("Negative gain (k < 0)")
         # u = −k·θ: θ sola + iken (#50) sola yatan sarkacı yakalamak için araba sola (u < 0) gitmeli → k > 0
         # sarkacı düzelten yöndür; varsayılan bu. Eski kuralda (θ sağa +) bu yön k < 0'dı.
         self.neg_cb.setChecked(False)
-        self.btn = QtWidgets.QPushButton("Çiz")
-        top.addWidget(QtWidgets.QLabel("1 + k·G(s) = 0,  G(s) = θ(s)/u(s)  — yalnız θ'ya oransal geri besleme"))
+        self.btn = QtWidgets.QPushButton("Plot")
+        top.addWidget(QtWidgets.QLabel("1 + k·G(s) = 0,  G(s) = θ(s)/u(s)  — proportional feedback on θ only"))
         top.addWidget(self.neg_cb)
         top.addWidget(self.btn)
         top.addStretch(1)
@@ -438,8 +449,7 @@ class RootLocusPage(QtWidgets.QWidget):
         self.zeros.setData(z.real, z.imag)
         stable_any = np.any(np.all(roots.real < 0, axis=1))
         self.info.setText(
-            f"pay = {np.array2string(num, precision=3)}   payda = {np.array2string(den, precision=3)}\n"
-            + ("Bu yönde bir k ile tüm kökler sol yarı düzleme alınabiliyor." if stable_any else
-               "Hiçbir k değeri tüm kökleri sol yarı düzleme alamıyor: s=0'daki kutup (araba konumu) yerinde "
-               "kalıyor, yani yalnız θ'ya geri besleme arabayı kontrol etmiyor ve araba kayıp gider → "
-               "x, ẋ, θ, θ̇'nın hepsini kullanan LQR (durum geri beslemesi) seçildi."))
+            f"num = {np.array2string(num, precision=3)}   den = {np.array2string(den, precision=3)}\n"
+            + ("A gain k in this direction moves all roots into the left half-plane." if stable_any else
+               "No proportional gain k stabilizes all roots: the pole at s=0 (cart position) cannot be "
+               "stabilized with θ-only feedback, so the cart drifts → full-state LQR (x, ẋ, θ, θ̇) is required."))

@@ -156,7 +156,7 @@ def test_playback_tab_gui_loads_and_renders(qapp, tmp_path, monkeypatch):
     win = MainWindow(st)
     try:
         tab_titles = [win.tabs.tabText(i) for i in range(win.tabs.count())]
-        assert "Kayıt Oynatma" in tab_titles
+        assert "Recording Playback" in tab_titles
 
         win.playback.load_file(csv_path)
         x_rec, y_rec = win.playback.c_rec_th.getData()

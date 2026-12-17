@@ -60,22 +60,22 @@ class TrialSummary:
     def format_lines(self, rail_half=0.4, u_max=12.0):
         lines = []
         if self.final_mode is not None:
-            lines.append(f"Son mod: {self.final_mode}")
-        if self.end_reason and self.end_reason != self.final_mode:     # ör. "Son mod: IDLE" + "Bitiş: IDLE" olmasın
-            lines.append(f"Bitiş: {self.end_reason}")
+            lines.append(f"Final mode: {self.final_mode}")
+        if self.end_reason and self.end_reason != self.final_mode:
+            lines.append(f"Ended: {self.end_reason}")
         if self.first_lqr_time is not None:
-            lines.append(f"LQR ilk devreye giriş: t = {self.first_lqr_time:.2f} s")
+            lines.append(f"First LQR engagement: t = {self.first_lqr_time:.2f} s")
         rule = f"|θ|≤{self.threshold_deg:g}°, {self.min_duration:g} s"
-        lines.append(f"İlk dengeleme zamanı ({rule}): " +
-                     (f"t = {self.settling_time:.2f} s" if self.settling_time is not None else "Henüz sağlanmadı"))
+        lines.append(f"First settling time ({rule}): " +
+                     (f"t = {self.settling_time:.2f} s" if self.settling_time is not None else "Not yet settled"))
         lines.extend([
-            f"Maksimum araba hareketi: max |x| = {self.max_x:.3f} m (ray ±{rail_half:.2f} m)",
-            f"Maksimum giriş: max |u| = {self.max_u:.2f} / {u_max:g}",
-            f"Giriş sınırında geçen süre: {self.sat_time:.3f} s (%{self.sat_pct:.1f})",
-            f"Son açı: |θ| = {abs(self.final_th_deg):.2f}°",
+            f"Peak cart travel: max |x| = {self.max_x:.3f} m (rail ±{rail_half:.2f} m)",
+            f"Peak input: max |u| = {self.max_u:.2f} / {u_max:g}",
+            f"Time at input saturation: {self.sat_time:.3f} s ({self.sat_pct:.1f}%)",
+            f"Final angle: |θ| = {abs(self.final_th_deg):.2f}°",
         ])
         if self.missing_time:
-            lines.append(f"Hariç süre (veri boşluğu/duraklatma): {self.missing_time:.3f} s")
+            lines.append(f"Excluded time (data gap/pause): {self.missing_time:.3f} s")
         return lines
 
     def to_dict(self):
@@ -179,7 +179,7 @@ class LiveTrialTracker:
             if self._last_t is not None and msg.t <= self._last_t:
                 if msg.t == self._last_t:
                     return
-                self._finish("Cihaz saati sıfırlandı")
+                self._finish("Device clock reset")
             continuous = not self._paused and not self._break_next and not (
                 self._last_n is not None and msg.n >= 0 and msg.n != self._last_n + 1)
             self._break_next = False
@@ -197,7 +197,7 @@ class LiveTrialTracker:
             self._acc._s.end_reason = reason
         self._active = False
 
-    def finish(self, reason="Bağlantı kesildi"):
+    def finish(self, reason="Disconnected"):
         with self._lock:
             self._finish(reason)
             self._last_t = self._last_n = None

@@ -28,6 +28,8 @@ from .params import PendulumParams
 FRICTION_RATE = 200.0
 # Telafide bu hızın altında araba duruyor sayılır; yön istenen ivmeden alınır (firmware: FC_V_COMP)
 V_COMP = 0.01
+# Pivot Coulomb sürtünmesi yumuşatma bandı [rad/s] (gerçek düzenek modeli: tanh(ω / 0.05))
+PIVOT_FRICTION_W = 0.05
 
 
 def coulomb_friction(p: PendulumParams, dx: float) -> float:
@@ -37,6 +39,15 @@ def coulomb_friction(p: PendulumParams, dx: float) -> float:
         return 0.0
     v_s = Fc / (p.M_eff * FRICTION_RATE)
     return Fc * math.tanh(dx / v_s)
+
+
+def pivot_coulomb_torque(p: PendulumParams, dth: float) -> float:
+    """Pivota etkiyen Coulomb (kuru) sürtünme torku ≈ T_piv·sgn(θ̇) [N·m] (yumuşatılmış)."""
+    Tp = p.c_coulomb
+    if Tp <= 0.0:
+        return 0.0
+    w_s = max(PIVOT_FRICTION_W, Tp / (p.J * FRICTION_RATE))
+    return Tp * math.tanh(dth / w_s)
 
 
 def coulomb_compensation(p: PendulumParams, dx: float, a: float) -> float:
@@ -72,13 +83,13 @@ def accelerations(p: PendulumParams, s, u: float, f_cart: float = 0.0,
     ml = p.m * p.l
     if p.input_mode == "acceleration":
         ddx = u                                  # araba ivmesi dayatılır: araba itmesi etkisiz
-        ddth = (ml * p.g * sin - p.c * dth + ml * cos * ddx - f_pole * p.l * cos) / p.J
+        ddth = (ml * p.g * sin - p.c * dth - pivot_coulomb_torque(p, dth) + ml * cos * ddx - f_pole * p.l * cos) / p.J
         return ddx, ddth
     F = cart_force(p, dx, u)
     # 2x2 kütle matrisini açık formülle çöz
     a11, a12, a22 = p.M_eff + p.m, -ml * cos, p.J
     r1 = F + f_cart + f_pole - p.b_cart * dx - coulomb_friction(p, dx) - ml * sin * dth * dth
-    r2 = ml * p.g * sin - p.c * dth - f_pole * p.l * cos
+    r2 = ml * p.g * sin - p.c * dth - pivot_coulomb_torque(p, dth) - f_pole * p.l * cos
     det = a11 * a22 - a12 * a12
     ddx = (a22 * r1 - a12 * r2) / det
     ddth = (a11 * r2 - a12 * r1) / det
@@ -91,18 +102,22 @@ def dynamics(s, u: float, p: PendulumParams) -> np.ndarray:
     return np.array([s[1], ddx, s[3], ddth])
 
 
-def accel_to_input(p: PendulumParams, s, a: float, coulomb: bool = True) -> float:
+def accel_to_input(p: PendulumParams, s, a: float, coulomb: bool = True,
+                   pivot_coulomb: bool = True) -> float:
     """İstenen araba ivmesi a'yı sağlayacak girişi hesaplar (geri besleme doğrusallaştırma).
 
     Swing-up kontrolcüsü ivme cinsinden çalışır; bu fonksiyon onu motor girişine çevirir.
-    coulomb=False: Coulomb telafisi eklenmez (homing; yanlış T_f tahmini homing'i bitirmez, bkz. #30).
+    coulomb=False: araba Coulomb telafisi eklenmez (homing; yanlış T_f tahmini homing'i bitirmez, bkz. #30).
+    pivot_coulomb: varsayılan True (simülatördeki dynamics ile tutarlı); referans JSON firmware'deki accelToVolt
+    pivot Coulomb torkunu (T_piv ≈ 0.0034 N·m) ihmal eder — gerekirse False geçilebilir.
     """
     if p.input_mode == "acceleration":
         return a
     _, dx, th, dth = s
     sin, cos = math.sin(th), math.cos(th)
     ml = p.m * p.l
-    ddth = (ml * p.g * sin - p.c * dth + ml * cos * a) / p.J
+    piv_t = pivot_coulomb_torque(p, dth) if pivot_coulomb else 0.0
+    ddth = (ml * p.g * sin - p.c * dth - piv_t + ml * cos * a) / p.J
     F = (p.M_eff + p.m) * a - ml * cos * ddth + ml * sin * dth * dth + p.b_cart * dx \
         + (coulomb_compensation(p, dx, a) if coulomb else 0.0)
     if p.input_mode == "force":
