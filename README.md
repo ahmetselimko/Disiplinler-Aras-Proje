@@ -2,9 +2,7 @@
 
 [![Testler](https://github.com/ahmetselimko/Disiplinler-Aras-Proje/actions/workflows/test.yml/badge.svg)](https://github.com/ahmetselimko/Disiplinler-Aras-Proje/actions/workflows/test.yml)
 
-![Arayüz: bağlan → kalibre et → swing-up → LQR ile denge → dürtme](docs/media/demo.gif)
-
-🎬 Tam tanıtım videosu: [docs/media/demo.webm](docs/media/demo.webm) · 📖 Ekran görüntülü anlatım: [docs/kullanim_kilavuzu.md](docs/kullanim_kilavuzu.md)
+📖 Kullanım kılavuzu: [docs/kullanim_kilavuzu.md](docs/kullanim_kilavuzu.md)
 
 **ENG401 Mekatronik + Bilgisayar Mühendisliği** disiplinlerarası araba üzerinde ters sarkaç projesinin kontrol tasarımı, simülasyon ve canlı donanım izleme yazılımı:
 
