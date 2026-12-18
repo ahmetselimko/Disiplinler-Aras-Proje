@@ -69,8 +69,8 @@ python main.py
 2. **Protocol** seçeneğini **Real Rig (SwingUp_LQR_Final — 50 Hz CSV / single-key)** yapın — baud hızı otomatik **115200** olur (seçilen protokol COM portuna göre hatırlanır).
 3. **Connect**'e basın. Live Monitor'da **Real Rig (SwingUp_LQR_Final — single-key)** kontrol çubuğu görünür:
    * `s` (Swing-up ile BAŞLAT) · `b` (Elle kaldırarak LQR BAŞLAT) · `x` / `Esc` (Acil Stop)
-   * `h` (Home) · `c` (Merkeze al) · `z` (Açıyı sıfırla) — maket hareket halindeyken kazara basmaya karşı onay penceresi çıkar
-   * `a`/`d` (`vAmp ±0.2 V`) · `q`/`e` (`E_ratio ±0.02`) · `j`/`l` (`Trim ±0.1°`) · `p` (Durum yazdır)
+   * `h` (Home / tam kalibrasyon) · `c` (Sarkaç aşağıda açı sıfırlama) · `z` (`x = 0` burada sıfırla) — maket hareket halindeyken kazara basmaya karşı onay penceresi çıkar
+   * `+`/`-` (`vAmp ±0.05`) · `u`/`j` (`energyRatio ±0.04`) · `[`/`]` (`Trim ±0.1°`) · `p` (Durum yazdır) · `t` (Telemetri aç/kapa)
 4. **Model & LQR Design** sekmesinden **Real Rig (Measured, Dec 2026)** (`config/params_gercek_rig.json`) profilini yükleyin; böylece animasyon geometrisi (`L_rod = 0.27 m`, kütle merkezi `l = 0.11 m`), ray sınırı (`±0.60 m`), gerilim sınırı (`11.76 V`), pivot Coulomb sürtünmesi (`T_piv = 0.0034 N·m`) ve enkoder ölçeği (`218.531 µm/tick`) fiziksel maketle birebir eşleşir.
 5. **Güvenlik Uyarısı:** `SwingUp_LQR_Final` yazılımında PC bağlantı bekçisi (heartbeat watchdog) **yoktur** — USB çıkarsa veya uygulama kapanırsa motor kendiliğinden durmaz. Fiziksel güç anahtarını/fişi her zaman elinizin altında tutun.
 6. **Protokol Koruma Kalkanı:** Yanlışlıkla **JSON** protokolü seçiliyken Gerçek Rig (CSV) basan karta bağlanılırsa, uygulama ilk 350 ms pasif dinleme penceresinde bunu yakalar ve tek-tuş komutları tetikleyebilecek hiçbir JSON baytının gönderilmesine izin vermez.

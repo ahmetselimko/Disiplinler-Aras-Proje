@@ -3,9 +3,19 @@ setlocal
 cd /d "%~dp0"
 
 echo ============================================================
-echo   Inverted Pendulum Control & Analysis UI
+echo   Inverted Pendulum Control ^& Analysis UI
 echo ============================================================
 echo.
+
+if not exist "main.py" (
+    echo [ERROR] main.py was not found next to launch_app.bat.
+    echo Please EXTRACT the entire ZIP archive to a folder first,
+    echo then double-click launch_app.bat inside the extracted folder.
+    echo ^(Do not run launch_app.bat directly inside WinRAR or ZIP preview.^)
+    echo.
+    pause
+    exit /b 1
+)
 
 set "PY_CMD="
 if exist ".venv\Scripts\python.exe" (

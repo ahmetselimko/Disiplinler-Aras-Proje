@@ -400,7 +400,7 @@ Aşağıdaki işler gerçek ölçüleri ya da mekanizmayı beklemeden, yer tutuc
 4. Step motor seçilirse firmware'in motor sürme kısmını yazmak.
 5. İsteğe bağlı: Wi-Fi/WebSocket ile kablosuz telemetri (ESP32'de mümkün), otomatik parametre tanılama (kayıttan m, b, c tahmini).
 
-## LQI — araba konumuna integral etki (dal `claude/lqi-integral-618b3b`, 06.12.2026)
+## LQI — araba konumuna integral etki (06.12.2026)
 İsteğe bağlı, **varsayılan kapalı** (Ki = 0 iken davranış, `set_gain` mesajı, telemetri, kayıt başlığı ve `gains.h` eskisiyle aynı; başka ekibin firmware'i için güvenli). Tasarım `control/lqr.py::design_lqi` (genişletilmiş durum [x, ẋ, θ, θ̇, ∫(x−x_ref)], ayrık), uygulama `Supervisor.lqi_input` = firmware BALANCE dalı; anti-windup: doyumda koşullu integral + \|Ki·z\| ≤ `lqi_ulim` + BALANCE'a girişte sıfırlama. Protokol: `set_gain` `"Ki"`, `set_param lqi_ulim`, boot/ping `"lqi":1` (`docs/protokol.md`). Arayüz: Tasarım sekmesi "İntegral etki (LQI)" + q_i (varsayılan 100) + sınır (3 V).
 
 **Bulgu:** sürtünmeli modelde (F_c ≈ 3 N, telafi dengede yok) LQR'ın "~0.14 m ölü bandı" sabit bir hata değil, ~12 s periyotlu bir **limit çevrim**dir. LQI onu ortadan kaldırmaz, küçültür; mm hedefi tutmadı (kullanıcı kararıyla ölçüt güncellendi). `config/params.json`, Q = diag(10,1,100,1), R = 0.1, Ts = 2 ms, q_i = 100 (Ki = −31.0):
