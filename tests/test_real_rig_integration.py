@@ -534,3 +534,32 @@ def test_playback_tab_filters_unrelated_txt_and_renders_rig_warnings(qapp, tmp_p
         assert win.playback.view.com_length == pytest.approx(0.11)
     finally:
         win.close()
+
+
+def test_gui_recorded_rig_csv_with_time_reset_replays_cleanly(tmp_path):
+    """GUI kaydı IDLE'da başlayıp 's' komutuyla t_s sıfırlanınca (69.5 s → 0.02 s) replay çökmemeli."""
+    from pendulum_lab.recorder import Recorder
+    st = AppState(ROOT / "config" / "params_gercek_rig.json")
+    csv_path = tmp_path / "real_rig_reset.csv"
+    rec = Recorder(csv_path, meta={"kaynak": "real device (COM6 @ 115200)", "protocol_mode": PROTOCOL_RIG_CSV,
+                                   **st.get_metadata()})
+    # Kayıt IDLE'dayken t=69.46..69.50; son satır 's' gönderildiği an SWING_UP etiketli, ardından t_s sıfırlanır
+    rec.write_rows([
+        (69.46, 0.0, 0.0, math.pi, 0.0, 0.0, 0.0),
+        (69.48, 0.0, 0.0, math.pi, 0.0, 0.0, 0.0),
+        (69.50, 0.0, 0.0, math.pi, 0.0, 0.0, 3.0),   # SWING_UP ama t_s henüz sıfırlanmadı
+    ])
+    for k in range(30):
+        t = 0.02 * (k + 1)
+        th = 0.05 * math.exp(-2.0 * t)
+        mode_code = 3.0 if k < 4 else 4.0            # SWING_UP -> BALANCE
+        rec.write_rows([(t, 0.0, 0.0, th, 0.0, -2.0 * th, mode_code)])
+    rec.close()
+
+    session = load_recording(csv_path)
+    for active_only in (True, False):
+        comp = compare_recording_with_simulation(session, active_only=active_only, fallback_state=st)
+        assert comp.k_unconfirmed is True
+        assert comp.rec_summary.final_mode == "BALANCE"
+        assert comp.t[0] == pytest.approx(0.0)
+

@@ -622,6 +622,16 @@ def compare_recording_with_simulation(
     has_active = any(m in ACTIVE_TRIAL_MODES for m in session.mode)
     if act.stop - act.start < 2:
         act, has_active = slice(0, n_rows), False
+    # Gerçek Rig (SwingUp_LQR_Final_log) 's'/'b' ile yeni koşuya başlarken t_s saatini 0'a sıfırlar:
+    # kayıt önceden başladıysa aktif dilimin ilk 1-2 satırı sıfırlama öncesinde kalabilir (ör. 69.5 s → 0.02 s).
+    # Bu durumda aktif dilimi son saat sıfırlamasının sonrasından başlat.
+    if act.stop - act.start >= 3:
+        t_act_raw = session.t[act]
+        resets = np.flatnonzero(np.diff(t_act_raw) < -0.5)
+        if len(resets):
+            new_start = act.start + int(resets[-1]) + 1
+            if act.stop - new_start >= 2:
+                act = slice(new_start, act.stop)
     shown = act if active_only else slice(0, n_rows)
     i_start = act.start if has_active else shown.start
 
@@ -688,9 +698,15 @@ def compare_recording_with_simulation(
     err_u = u_m - u_sim_i
 
     m_act = session.mode[act]
-    inc = np.concatenate(([True], np.diff(t_m) > 0))
+    # Kesin artan zaman maskesi (kümülatif maksimum ile: saat geri sıçrasa bile monotonic kalır)
+    inc = np.zeros(len(t_m), dtype=bool)
+    last_t = -math.inf
+    for idx_t, tv in enumerate(t_m):
+        if float(tv) > last_t:
+            inc[idx_t] = True
+            last_t = float(tv)
     rec_summary = compute_trial_summary(
-        t_m[inc] - t_m[0], x_m[inc], th_m[inc], u_m[inc],
+        t_m[inc] - t_m[inc][0], x_m[inc], th_m[inc], u_m[inc],
         modes=[m for m, ok in zip(m_act, inc) if ok],
         u_max=p.u_max,
         rail_half=p.rail_half,
